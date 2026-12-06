@@ -188,7 +188,7 @@ After answering, the bridge plays a 425 Hz dial tone. Enter the destination foll
 
 ## Deployment considerations
 
-Restrict inbound callers and outbound destinations using SIP provider, PBX and firewall policies. Keep WireProxy listeners on loopback. SIP and RTP use UDP; WireGuard protects the tunneled leg. The gateway supports IPv4, a single audio stream, separate RTP/RTCP ports and symmetric RTP. ICE, SRTP and RTCP multiplexing are not supported.
+Restrict inbound callers and outbound destinations using SIP provider, PBX and firewall policies. Keep WireProxy listeners on loopback. SIP and RTP use UDP; WireGuard protects the tunneled leg. The gateway supports IPv4, a single audio stream, separate RTP/RTCP ports and symmetric RTP. In a mixed audio/video SDP, the gateway keeps the supported audio stream and declines non-audio streams with port zero in both directions. ICE, SRTP and RTCP multiplexing are not supported for audio.
 
 Native SIP message logging is disabled. Optional gateway diagnostics can be written to a rotating local file using `--log-file` before the command name. WireProxy runs as a managed subprocess and stops when the gateway exits.
 

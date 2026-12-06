@@ -1,0 +1,196 @@
+diff --git a/README.md b/README.md
+index 199bd94..5616d89 100644
+--- a/README.md
++++ b/README.md
+@@ -188,7 +188,7 @@ After answering, the bridge plays a 425 Hz dial tone. Enter the destination foll
+ 
+ ## Deployment considerations
+ 
+-Restrict inbound callers and outbound destinations using SIP provider, PBX and firewall policies. Keep WireProxy listeners on loopback. SIP and RTP use UDP; WireGuard protects the tunneled leg. The gateway supports IPv4, a single audio stream, separate RTP/RTCP ports and symmetric RTP. ICE, SRTP and RTCP multiplexing are not supported.
++Restrict inbound callers and outbound destinations using SIP provider, PBX and firewall policies. Keep WireProxy listeners on loopback. SIP and RTP use UDP; WireGuard protects the tunneled leg. The gateway supports IPv4, a single audio stream, separate RTP/RTCP ports and symmetric RTP. In a mixed audio/video SDP, the gateway keeps the supported audio stream and declines non-audio streams with port zero in both directions. ICE, SRTP and RTCP multiplexing are not supported for audio.
+ 
+ Native SIP message logging is disabled. Optional gateway diagnostics can be written to a rotating local file using `--log-file` before the command name. WireProxy runs as a managed subprocess and stops when the gateway exits.
+ 
+diff --git a/src/hamnet_hoip_bridge/gateway.py b/src/hamnet_hoip_bridge/gateway.py
+index e3f4718..3818d79 100644
+--- a/src/hamnet_hoip_bridge/gateway.py
++++ b/src/hamnet_hoip_bridge/gateway.py
+@@ -6,7 +6,7 @@ import time
+ import socket
+ from .wireproxy import Association, udp_socket, udp_header, managed_wireproxy
+ from .sip import Message, Dialog
+-from .sdp import rewrite_sdp
++from .sdp import audio_only_sdp, rewrite_sdp
+ 
+ log = logging.getLogger(__name__)
+ 
+@@ -108,6 +108,8 @@ class Gateway:
+                 message.body = rewrite_sdp(message.body, lambda a,b: self.allocate(event.id,a,b))
+             elif kind.startswith('multipart/'):
+                 return
++        elif message.body and kind == 'application/sdp':
++            message.body = audio_only_sdp(message.body)
+         message.rewrite_route(remote, self.cfg.pbx_address, self.cfg.pbx_port, self.cfg.sip_port)
+         self.sip.sendto(message.encode(), self.client if remote else self.upstream)
+         if dialog and event:
+diff --git a/src/hamnet_hoip_bridge/sdp.py b/src/hamnet_hoip_bridge/sdp.py
+index 94e957b..2d03f43 100644
+--- a/src/hamnet_hoip_bridge/sdp.py
++++ b/src/hamnet_hoip_bridge/sdp.py
+@@ -3,13 +3,35 @@ from ipaddress import IPv4Address
+ import re
+ 
+ 
++def audio_only_sdp(body):
++    """Keep media indexes for offer/answer, declining non-audio with port zero."""
++    lines = body.splitlines()
++    output = []
++    rejected = False
++    for line in lines:
++        if line.startswith('m='):
++            fields = line.split()
++            if len(fields) < 4:
++                raise ValueError('Invalid SDP media description')
++            rejected = fields[0] != 'm=audio'
++            if rejected:
++                fields[1] = '0'
++                line = ' '.join(fields)
++        # A bundle-only section can use port zero without being rejected.
++        if rejected and line.strip() == 'a=bundle-only':
++            continue
++        output.append(line)
++    if output == lines:
++        return body
++    return '\r\n'.join(output) + '\r\n'
++
++
+ def rewrite_sdp(body, allocate):
++    body = audio_only_sdp(body)
+     lines = body.splitlines()
+     media = [i for i, line in enumerate(lines) if line.startswith('m=')]
+-    audio = [i for i in media if lines[i].startswith('m=audio ')]
++    audio = [i for i in media if lines[i].split()[0] == 'm=audio']
+     if not audio:
+-        if any(lines[i].split()[1] != '0' for i in media):
+-            raise ValueError('Non-audio media unsupported')
+         return body
+     if len(audio) != 1:
+         raise ValueError('Multiple audio streams unsupported')
+@@ -17,13 +39,12 @@ def rewrite_sdp(body, allocate):
+     end = next((i for i in media if i > start), len(lines))
+     parts = lines[start].split()
+     port = int(parts[1])
+-    if any(int(lines[i].split()[1]) != 0 for i in media if i != start):
+-        raise ValueError('Active non-audio media unsupported')
+     if not port:
+         return body
+-    if parts[2] != 'RTP/AVP' or any(line.startswith(('a=candidate:', 'a=ice-', 'a=rtcp-mux', 'a=crypto:', 'a=fingerprint:')) for line in lines):
+-        raise ValueError('Only plain IPv4 RTP without ICE or RTCP mux supported')
+     session, section, tail = lines[:media[0]], lines[start:end], lines[end:]
++    unsupported = ('a=candidate:', 'a=ice-', 'a=rtcp-mux', 'a=crypto:', 'a=fingerprint:')
++    if parts[2] != 'RTP/AVP' or any(line.startswith(unsupported) for line in session + section):
++        raise ValueError('Only plain IPv4 RTP without ICE or RTCP mux supported')
+     connection = next((line for line in section if line.startswith('c=')), None) or next((line for line in session if line.startswith('c=')), '')
+     match = re.fullmatch(r'c=IN IP4\s+([0-9.]+)\s*', connection)
+     if not match:
+diff --git a/tests/test_core.py b/tests/test_core.py
+index 440a845..a068e60 100644
+--- a/tests/test_core.py
++++ b/tests/test_core.py
+@@ -2,7 +2,7 @@ import unittest
+ from unittest.mock import Mock
+ from hamnet_hoip_bridge.config import GatewayConfig, SipCredentials
+ from hamnet_hoip_bridge.sip import Message, Dialog, Event
+-from hamnet_hoip_bridge.sdp import rewrite_sdp
++from hamnet_hoip_bridge.sdp import audio_only_sdp, rewrite_sdp
+ from hamnet_hoip_bridge.wireproxy import udp_header
+ from hamnet_hoip_bridge.gateway import Gateway
+ 
+@@ -61,8 +61,52 @@ class CoreTests(unittest.TestCase):
+         self.assertIn('a=rtcp:20001 IN IP4 127.0.0.1',result)
+         with self.assertRaises(ValueError):
+             rewrite_sdp(sdp+'a=ice-ufrag:test\r\n',allocate)
+-        with self.assertRaises(ValueError):
+-            rewrite_sdp(sdp+'m=video 5000 RTP/AVP 99\r\n',allocate)
++
++    def test_audio_and_video(self):
++        session = 'v=0\r\nc=IN IP4 192.0.2.10\r\n'
++        audio = 'm=audio 4000 RTP/AVP 0 101\r\na=rtpmap:101 telephone-event/8000\r\n'
++        video = 'm=video 5000 RTP/AVP 99\r\nc=IN IP4 192.0.2.20\r\na=rtcp-mux\r\n'
++        for sections in (audio + video, video + audio):
++            with self.subTest(sections=sections):
++                allocate = Mock(return_value=20000)
++                output = rewrite_sdp(session + sections, allocate)
++                allocate.assert_called_once_with(('192.0.2.10', 4000), ('192.0.2.10', 4001))
++                self.assertIn('m=audio 20000 RTP/AVP 0 101\r\nc=IN IP4 127.0.0.1', output)
++                self.assertIn('a=rtcp:20001 IN IP4 127.0.0.1', output)
++                self.assertIn('a=rtpmap:101 telephone-event/8000', output)
++                self.assertIn('m=video 0 RTP/AVP 99', output)
++                self.assertEqual(output.index('m=audio') < output.index('m=video'), sections.startswith(audio))
++
++    def test_inactive_audio_and_other_media(self):
++        allocate = Mock()
++        for audio in ('', 'm=audio 0 RTP/AVP 0\r\n'):
++            body = audio + 'm=application 9000 UDP/DTLS/SCTP webrtc-datachannel\r\n'
++            self.assertIn('m=application 0 ', rewrite_sdp(body, allocate))
++        allocate.assert_not_called()
++        local = 'm=audio 4000 RTP/AVP 0\r\nm=video 0 RTP/AVP 99\r\na=bundle-only\r\n'
++        self.assertEqual(audio_only_sdp(local), local.replace('a=bundle-only\r\n', ''))
++
++    def test_gateway_mixed_sdp_both_directions(self):
++        cfg = GatewayConfig('192.0.2.10', media_network='192.0.2.0/24')
++        gateway = Gateway(cfg, Mock())
++        gateway.allocate = Mock(return_value=20000)
++        client = ('127.0.0.1', cfg.client_port)
++        headers = ('\r\nCall-ID: mixed\r\nCSeq: 1 INVITE\r\nFrom: <sip:a@example.invalid>;tag=a'
++                   '\r\nTo: <sip:b@example.invalid>')
++        body = 'v=0\r\nc=IN IP4 192.0.2.10\r\nm=audio 4000 RTP/AVP 0\r\nm=video 5000 RTP/AVP 99\r\n'
++        payload = '\r\nContent-Type: application/sdp\r\n\r\n' + body
++        for first, source, tag, port in [
++            ('INVITE sip:b@example.invalid SIP/2.0', client, '', 4000),
++            ('SIP/2.0 200 OK', gateway.upstream, ';tag=b', 20000),
++        ]:
++            gateway.forward((first + headers + tag + payload).encode(), source)
++            wire, destination = gateway.sip.sendto.call_args.args
++            self.assertEqual(destination, gateway.upstream if source == client else client)
++            message = Message.parse(wire)
++            self.assertIn(f'm=audio {port} ', message.body)
++            self.assertIn('m=video 0 ', message.body)
++            self.assertEqual(int(message.header('Content-Length')), len(message.body.encode()))
++        gateway.allocate.assert_called_once_with('mixed', ('192.0.2.10', 4000), ('192.0.2.10', 4001))
+ 
+     def test_socks_header(self):
+         self.assertEqual(udp_header(('192.0.2.10',4000)),bytes.fromhex('00000001c000020a0fa0'))
+diff --git a/tests/test_dialing.py b/tests/test_dialing.py
+index d4f13e9..0feecd8 100644
+--- a/tests/test_dialing.py
++++ b/tests/test_dialing.py
+@@ -4,7 +4,7 @@ import tempfile
+ import types
+ import unittest
+ import wave
+-from unittest.mock import patch
++from unittest.mock import Mock, patch
+ 
+ from hamnet_hoip_bridge.prompts import write_prompts
+ 
+@@ -35,6 +35,19 @@ class DialingTests(unittest.TestCase):
+                 bridge = self.dial('HOIP', number)
+                 self.assertEqual((bridge.stage, bridge.buffer), ('dial', number))
+ 
++    def test_news_number_starts_hoip_call(self):
++        bridge = self.dial('HOIP', '90002')
++        bridge.incoming = Mock(finished=False, player=None)
++        bridge.accounts['HOIP'] = object()
++        pj = self.bridge_module.pj
++        pj.PJSIP_INV_STATE_CONFIRMED = 5
++        with patch.object(self.bridge_module, 'Leg') as leg, patch.object(self.bridge_module, 'options') as options:
++            bridge.tick()
++            leg.assert_called_once_with(bridge.accounts['HOIP'])
++            leg.return_value.makeCall.assert_called_once_with('sip:90002@hoip.example.invalid', options.return_value)
++        self.assertEqual(bridge.stage, 'ringing')
++        bridge.incoming.hangup.assert_not_called()
++
+     def test_hamnet_destination(self):
+         bridge = self.dial('HAMNET', '23720032539210')
+         self.assertEqual((bridge.stage, bridge.buffer), ('dial', '23720032539210'))

@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import Mock
 from hamnet_hoip_bridge.config import GatewayConfig, SipCredentials
 from hamnet_hoip_bridge.sip import Message, Dialog, Event
-from hamnet_hoip_bridge.sdp import rewrite_sdp
+from hamnet_hoip_bridge.sdp import audio_only_sdp, rewrite_sdp
 from hamnet_hoip_bridge.wireproxy import udp_header
 from hamnet_hoip_bridge.gateway import Gateway
 
@@ -61,8 +61,52 @@ class CoreTests(unittest.TestCase):
         self.assertIn('a=rtcp:20001 IN IP4 127.0.0.1',result)
         with self.assertRaises(ValueError):
             rewrite_sdp(sdp+'a=ice-ufrag:test\r\n',allocate)
-        with self.assertRaises(ValueError):
-            rewrite_sdp(sdp+'m=video 5000 RTP/AVP 99\r\n',allocate)
+
+    def test_audio_and_video(self):
+        session = 'v=0\r\nc=IN IP4 192.0.2.10\r\n'
+        audio = 'm=audio 4000 RTP/AVP 0 101\r\na=rtpmap:101 telephone-event/8000\r\n'
+        video = 'm=video 5000 RTP/AVP 99\r\nc=IN IP4 192.0.2.20\r\na=rtcp-mux\r\n'
+        for sections in (audio + video, video + audio):
+            with self.subTest(sections=sections):
+                allocate = Mock(return_value=20000)
+                output = rewrite_sdp(session + sections, allocate)
+                allocate.assert_called_once_with(('192.0.2.10', 4000), ('192.0.2.10', 4001))
+                self.assertIn('m=audio 20000 RTP/AVP 0 101\r\nc=IN IP4 127.0.0.1', output)
+                self.assertIn('a=rtcp:20001 IN IP4 127.0.0.1', output)
+                self.assertIn('a=rtpmap:101 telephone-event/8000', output)
+                self.assertIn('m=video 0 RTP/AVP 99', output)
+                self.assertEqual(output.index('m=audio') < output.index('m=video'), sections.startswith(audio))
+
+    def test_inactive_audio_and_other_media(self):
+        allocate = Mock()
+        for audio in ('', 'm=audio 0 RTP/AVP 0\r\n'):
+            body = audio + 'm=application 9000 UDP/DTLS/SCTP webrtc-datachannel\r\n'
+            self.assertIn('m=application 0 ', rewrite_sdp(body, allocate))
+        allocate.assert_not_called()
+        local = 'm=audio 4000 RTP/AVP 0\r\nm=video 0 RTP/AVP 99\r\na=bundle-only\r\n'
+        self.assertEqual(audio_only_sdp(local), local.replace('a=bundle-only\r\n', ''))
+
+    def test_gateway_mixed_sdp_both_directions(self):
+        cfg = GatewayConfig('192.0.2.10', media_network='192.0.2.0/24')
+        gateway = Gateway(cfg, Mock())
+        gateway.allocate = Mock(return_value=20000)
+        client = ('127.0.0.1', cfg.client_port)
+        headers = ('\r\nCall-ID: mixed\r\nCSeq: 1 INVITE\r\nFrom: <sip:a@example.invalid>;tag=a'
+                   '\r\nTo: <sip:b@example.invalid>')
+        body = 'v=0\r\nc=IN IP4 192.0.2.10\r\nm=audio 4000 RTP/AVP 0\r\nm=video 5000 RTP/AVP 99\r\n'
+        payload = '\r\nContent-Type: application/sdp\r\n\r\n' + body
+        for first, source, tag, port in [
+            ('INVITE sip:b@example.invalid SIP/2.0', client, '', 4000),
+            ('SIP/2.0 200 OK', gateway.upstream, ';tag=b', 20000),
+        ]:
+            gateway.forward((first + headers + tag + payload).encode(), source)
+            wire, destination = gateway.sip.sendto.call_args.args
+            self.assertEqual(destination, gateway.upstream if source == client else client)
+            message = Message.parse(wire)
+            self.assertIn(f'm=audio {port} ', message.body)
+            self.assertIn('m=video 0 ', message.body)
+            self.assertEqual(int(message.header('Content-Length')), len(message.body.encode()))
+        gateway.allocate.assert_called_once_with('mixed', ('192.0.2.10', 4000), ('192.0.2.10', 4001))
 
     def test_socks_header(self):
         self.assertEqual(udp_header(('192.0.2.10',4000)),bytes.fromhex('00000001c000020a0fa0'))

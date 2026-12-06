@@ -3,13 +3,35 @@ from ipaddress import IPv4Address
 import re
 
 
+def audio_only_sdp(body):
+    """Keep media indexes for offer/answer, declining non-audio with port zero."""
+    lines = body.splitlines()
+    output = []
+    rejected = False
+    for line in lines:
+        if line.startswith('m='):
+            fields = line.split()
+            if len(fields) < 4:
+                raise ValueError('Invalid SDP media description')
+            rejected = fields[0] != 'm=audio'
+            if rejected:
+                fields[1] = '0'
+                line = ' '.join(fields)
+        # A bundle-only section can use port zero without being rejected.
+        if rejected and line.strip() == 'a=bundle-only':
+            continue
+        output.append(line)
+    if output == lines:
+        return body
+    return '\r\n'.join(output) + '\r\n'
+
+
 def rewrite_sdp(body, allocate):
+    body = audio_only_sdp(body)
     lines = body.splitlines()
     media = [i for i, line in enumerate(lines) if line.startswith('m=')]
-    audio = [i for i in media if lines[i].startswith('m=audio ')]
+    audio = [i for i in media if lines[i].split()[0] == 'm=audio']
     if not audio:
-        if any(lines[i].split()[1] != '0' for i in media):
-            raise ValueError('Non-audio media unsupported')
         return body
     if len(audio) != 1:
         raise ValueError('Multiple audio streams unsupported')
@@ -17,13 +39,12 @@ def rewrite_sdp(body, allocate):
     end = next((i for i in media if i > start), len(lines))
     parts = lines[start].split()
     port = int(parts[1])
-    if any(int(lines[i].split()[1]) != 0 for i in media if i != start):
-        raise ValueError('Active non-audio media unsupported')
     if not port:
         return body
-    if parts[2] != 'RTP/AVP' or any(line.startswith(('a=candidate:', 'a=ice-', 'a=rtcp-mux', 'a=crypto:', 'a=fingerprint:')) for line in lines):
-        raise ValueError('Only plain IPv4 RTP without ICE or RTCP mux supported')
     session, section, tail = lines[:media[0]], lines[start:end], lines[end:]
+    unsupported = ('a=candidate:', 'a=ice-', 'a=rtcp-mux', 'a=crypto:', 'a=fingerprint:')
+    if parts[2] != 'RTP/AVP' or any(line.startswith(unsupported) for line in session + section):
+        raise ValueError('Only plain IPv4 RTP without ICE or RTCP mux supported')
     connection = next((line for line in section if line.startswith('c=')), None) or next((line for line in session if line.startswith('c=')), '')
     match = re.fullmatch(r'c=IN IP4\s+([0-9.]+)\s*', connection)
     if not match:

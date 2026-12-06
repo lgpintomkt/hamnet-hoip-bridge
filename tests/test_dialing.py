@@ -4,7 +4,7 @@ import tempfile
 import types
 import unittest
 import wave
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from hamnet_hoip_bridge.prompts import write_prompts
 
@@ -34,6 +34,19 @@ class DialingTests(unittest.TestCase):
             with self.subTest(number=number):
                 bridge = self.dial('HOIP', number)
                 self.assertEqual((bridge.stage, bridge.buffer), ('dial', number))
+
+    def test_news_number_starts_hoip_call(self):
+        bridge = self.dial('HOIP', '90002')
+        bridge.incoming = Mock(finished=False, player=None)
+        bridge.accounts['HOIP'] = object()
+        pj = self.bridge_module.pj
+        pj.PJSIP_INV_STATE_CONFIRMED = 5
+        with patch.object(self.bridge_module, 'Leg') as leg, patch.object(self.bridge_module, 'options') as options:
+            bridge.tick()
+            leg.assert_called_once_with(bridge.accounts['HOIP'])
+            leg.return_value.makeCall.assert_called_once_with('sip:90002@hoip.example.invalid', options.return_value)
+        self.assertEqual(bridge.stage, 'ringing')
+        bridge.incoming.hangup.assert_not_called()
 
     def test_hamnet_destination(self):
         bridge = self.dial('HAMNET', '23720032539210')

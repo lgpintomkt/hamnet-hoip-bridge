@@ -6,7 +6,7 @@ import time
 import socket
 from .wireproxy import Association, udp_socket, udp_header, managed_wireproxy
 from .sip import Message, Dialog
-from .sdp import rewrite_sdp
+from .sdp import audio_only_sdp, rewrite_sdp
 
 log = logging.getLogger(__name__)
 
@@ -108,6 +108,8 @@ class Gateway:
                 message.body = rewrite_sdp(message.body, lambda a,b: self.allocate(event.id,a,b))
             elif kind.startswith('multipart/'):
                 return
+        elif message.body and kind == 'application/sdp':
+            message.body = audio_only_sdp(message.body)
         message.rewrite_route(remote, self.cfg.pbx_address, self.cfg.pbx_port, self.cfg.sip_port)
         self.sip.sendto(message.encode(), self.client if remote else self.upstream)
         if dialog and event:
