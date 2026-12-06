@@ -105,7 +105,7 @@ class Leg(pj.Call):
             self.stop_prompt()
             b.digit(prm.digit)
             return
-        if b.stage != "talk":
+        if b.stage not in ("ringing", "talk"):
             return
 
         # RTP telephone events terminate at each SIP leg; relay them explicitly.
@@ -120,6 +120,14 @@ class Leg(pj.Call):
         try:
             if not peer.isActive():
                 return
+            if b.stage == "ringing":
+                # A linked-network gateway may provide a second dial tone
+                # through early media, before the outbound call is confirmed.
+                try:
+                    self.getAudioMedia(-1)
+                    peer.getAudioMedia(-1)
+                except pj.Error:
+                    return  # Do not relay digits before both audio legs exist.
             peer.dialDtmf(prm.digit)
         except pj.Error as exc:
             print(f"{utc()} DTMF forwarding to {peer.account_name} failed "
@@ -186,15 +194,17 @@ class Bridge:
             return
         if digit != "#":
             if not re.fullmatch(r"[0-9]", digit) or len(self.buffer) >= 32:
+                print(f"{utc()} {self.target}: invalid destination digit or length.")
                 self.stage = "end"
                 return
             self.buffer += digit
             return
         value, self.buffer = self.buffer, ""
-        if re.fullmatch(r"[0-9]{5,6}" if self.target == "HOIP" else r"[0-9]{8,32}", value):
+        if re.fullmatch(r"[0-9]{2,32}" if self.target == "HOIP" else r"[0-9]{8,32}", value):
             self.buffer = value
             self.stage = "dial"
         else:
+            print(f"{utc()} {self.target}: invalid destination length ({len(value)} digits).")
             self.stage = "end"
 
     def update_media(self):

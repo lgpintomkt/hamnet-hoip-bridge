@@ -1,12 +1,12 @@
 # Replace documentation-only addresses with your private HAMNET settings.
 [gateway]
-pbx_address = "192.0.2.10"
+pbx_address = "44.146.0.195"
 pbx_port = 5060
-media_network = "192.0.2.0/24"
+media_network = "44.146.0.195/32"
 sip_port = 15061
 client_port = 15062
 tunnel_port = 15060
 socks_port = 1080
 wireproxy_executable = "wireproxy"
-wireproxy_config = "private-wireproxy.conf"
+wireproxy_config = "hamnet.conf"
 startup_timeout = 20

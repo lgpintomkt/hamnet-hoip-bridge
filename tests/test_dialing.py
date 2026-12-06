@@ -30,7 +30,8 @@ class DialingTests(unittest.TestCase):
         return bridge
 
     def test_hoip_destinations(self):
-        for number in ('90002', '123456'):
+        for number in ('78', '3192', '3194', '90002', '123456', '91030478',
+                       '910304818', '0316001', '0' * 32):
             with self.subTest(number=number):
                 bridge = self.dial('HOIP', number)
                 self.assertEqual((bridge.stage, bridge.buffer), ('dial', number))
@@ -48,12 +49,39 @@ class DialingTests(unittest.TestCase):
         self.assertEqual(bridge.stage, 'ringing')
         bridge.incoming.hangup.assert_not_called()
 
+    def test_extended_numbers_are_sent_unchanged(self):
+        for number in ('78', '3192', '91030478', '910304818', '0316001', '0' * 32):
+            with self.subTest(number=number):
+                bridge = self.dial('HOIP', number)
+                bridge.incoming = Mock(finished=False, player=None)
+                bridge.accounts['HOIP'] = object()
+                self.bridge_module.pj.PJSIP_INV_STATE_CONFIRMED = 5
+                with patch.object(self.bridge_module, 'Leg') as leg, patch.object(self.bridge_module, 'options') as options:
+                    bridge.tick()
+                    leg.return_value.makeCall.assert_called_once_with(
+                        f'sip:{number}@hoip.example.invalid', options.return_value)
+                self.assertEqual(bridge.stage, 'ringing')
+                bridge.incoming.hangup.assert_not_called()
+
+    def test_hamnet_length_boundaries(self):
+        for number in ('0' * 8, '1' * 32):
+            with self.subTest(number=number):
+                bridge = self.dial('HAMNET', number)
+                self.assertEqual((bridge.stage, bridge.buffer), ('dial', number))
+
+    def test_rejection_does_not_log_destination(self):
+        for number in ('1234*', '9876543210' * 3 + '987'):
+            with self.subTest(number=number), patch('builtins.print') as log:
+                self.assertEqual(self.dial('HOIP', number).stage, 'end')
+                log.assert_called_once()
+                self.assertNotIn(number.rstrip('*'), log.call_args.args[0])
+
     def test_hamnet_destination(self):
         bridge = self.dial('HAMNET', '23720032539210')
         self.assertEqual((bridge.stage, bridge.buffer), ('dial', '23720032539210'))
 
     def test_invalid_destinations(self):
-        for target, number in [('HOIP', ''), ('HOIP', '1234'), ('HOIP', '1234567'), ('HAMNET', '1234567'), ('HAMNET', '1'*33), ('HOIP', '1234*')]:
+        for target, number in [('HOIP', ''), ('HOIP', '1'), ('HOIP', '1'*33), ('HAMNET', '1234567'), ('HAMNET', '1'*33), ('HOIP', '1234*')]:
             with self.subTest(target=target, number=number):
                 self.assertEqual(self.dial(target, number).stage, 'end')
 
