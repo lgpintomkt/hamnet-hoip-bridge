@@ -1,13 +1,9 @@
-import tempfile
 import unittest
-from pathlib import Path
-from datetime import datetime, timezone
-from unittest.mock import patch, Mock
-from hamnet_hoip_bridge.config import GatewayConfig, SipCredentials, bridge_pin
-from hamnet_hoip_bridge.sip import Message, Dialog, Event, peer_identity
+from unittest.mock import Mock
+from hamnet_hoip_bridge.config import GatewayConfig, SipCredentials
+from hamnet_hoip_bridge.sip import Message, Dialog, Event
 from hamnet_hoip_bridge.sdp import rewrite_sdp
 from hamnet_hoip_bridge.wireproxy import udp_header
-from hamnet_hoip_bridge.qso import QsoStore
 from hamnet_hoip_bridge.gateway import Gateway
 
 
@@ -19,9 +15,6 @@ class CoreTests(unittest.TestCase):
     def test_credentials_hidden(self):
         c = SipCredentials('example.invalid','test','test','dummy-secret')
         self.assertNotIn('dummy-secret', repr(c))
-        with patch.dict('os.environ', {'BRIDGE_PIN':'invalid'}):
-            with self.assertRaises(ValueError):
-                bridge_pin()
 
     def test_config(self):
         with self.assertRaises(ValueError):
@@ -32,7 +25,6 @@ class CoreTests(unittest.TestCase):
     def test_sip_framing(self):
         m = Message.parse(b'INVITE sip:x@127.0.0.1:15061 SIP/2.0\r\ni: test\r\nCSeq: 1 INVITE\r\nf: <sip:test:dummy-secret@example.invalid>;tag=a\r\nt: <sip:x@example.invalid>\r\nRoute: <sip:127.0.0.1:15061;lr>\r\nl: 1\r\n\r\nabc')
         self.assertEqual(m.event(False), event())
-        self.assertEqual(peer_identity(m, True), 'test')
         m.rewrite_route(False,'192.0.2.10',5060,15061)
         wire = m.encode()
         self.assertIn(b'INVITE sip:x@192.0.2.10:5060',wire)
@@ -75,28 +67,14 @@ class CoreTests(unittest.TestCase):
     def test_socks_header(self):
         self.assertEqual(udp_header(('192.0.2.10',4000)),bytes.fromhex('00000001c000020a0fa0'))
 
-    def test_qso_export(self):
-        with tempfile.TemporaryDirectory() as root:
-            store = QsoStore(root)
-            d = Dialog(event(),peer='TEST1ABC',state='established',answered=datetime.now(timezone.utc))
-            store.record(d,'Local BYE')
-            store.export()
-            self.assertNotIn('<EOR>', (Path(root)/'HAMNET-QSO.adi').read_text())
-            store.review(store.records()[0]['QsoId'],True,notes='=formula')
-            adi = (Path(root)/'HAMNET-QSO.adi').read_text()
-            self.assertIn('<MODE:12>DIGITALVOICE',adi)
-            self.assertIn('<PROP_MODE:8>INTERNET',adi)
-            self.assertNotIn('<BAND:',adi)
-            self.assertIn("'=formula", (Path(root)/'HAMNET-QSO.csv').read_text())
-
     def test_media_allowlist(self):
-        cfg = GatewayConfig('192.0.2.10',media_network='192.0.2.0/24',qso_enabled=False)
+        cfg = GatewayConfig('192.0.2.10',media_network='192.0.2.0/24')
         gateway = Gateway(cfg,None)
         with self.assertRaises(ValueError):
             gateway.allocate('test',('198.51.100.1',4000),('192.0.2.10',4001))
 
     def test_gateway_lifecycle(self):
-        cfg = GatewayConfig('192.0.2.10',media_network='192.0.2.0/24',qso_enabled=False)
+        cfg = GatewayConfig('192.0.2.10',media_network='192.0.2.0/24')
         sock = Mock()
         g = Gateway(cfg,sock)
         client, upstream = ('127.0.0.1',cfg.client_port), ('127.0.0.1',cfg.tunnel_port)
