@@ -1,26 +1,24 @@
-"""Generate local audio prompts without external assets."""
+"""Generate a 425 Hz dial tone as a local mono PCM WAV file."""
 from array import array
 import math
 from pathlib import Path
-import wave
 import sys
+import wave
+
 
 def write_prompts(directory):
-    paths = {}
     rate = 8000
-    for stage, count in (("pin", 1), ("number", 2)):
-        path = Path(directory) / (stage + ".wav")
-        data = array("h", [0] * 800)
-        for _ in range(count):
-            data.extend(int(6600 * math.sin(2 * math.pi * 600 * i / rate))
-                        for i in range(1600))
-            data.extend([0] * 800)
-        with wave.open(str(path), "wb") as wav:
-            wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
-            if sys.byteorder != "little":
-                data.byteswap()
-            wav.writeframes(data.tobytes())
-        paths[stage] = str(path)
-    return paths
-
-
+    length = 47 * rate  # Longer than the 45-second dialing window.
+    ramp = round(rate * 0.005)
+    data = array("h", (
+        int(4600 * min(1.0, i / ramp, (length - 1 - i) / ramp)
+            * math.sin(2 * math.pi * 425 * i / rate))
+        for i in range(length)
+    ))
+    if sys.byteorder != "little":
+        data.byteswap()
+    path = Path(directory) / "number.wav"
+    with wave.open(str(path), "wb") as wav:
+        wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+        wav.writeframes(data.tobytes())
+    return {"number": str(path)}

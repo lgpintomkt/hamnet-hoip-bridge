@@ -5,9 +5,8 @@ import logging
 import time
 import socket
 from .wireproxy import Association, udp_socket, udp_header, managed_wireproxy
-from .sip import Message, Dialog, peer_identity
+from .sip import Message, Dialog
 from .sdp import rewrite_sdp
-from .qso import QsoStore
 
 log = logging.getLogger(__name__)
 
@@ -52,7 +51,6 @@ class Gateway:
         self.dialogs = {}
         self.media = {}
         self.network = IPv4Network(cfg.media_network)
-        self.qso = QsoStore(cfg.qso_directory, cfg.internet_access) if cfg.qso_enabled else None
 
     def release(self, call_id):
         for key in list(self.media):
@@ -83,13 +81,6 @@ class Gateway:
                 return port
         raise ValueError('No local RTP pair available')
 
-    def save_qso(self, dialog, reason):
-        if self.qso:
-            try:
-                self.qso.record(dialog, reason)
-            except (OSError, ValueError):
-                log.error('QSO write failed; forwarding continues')
-
     def forward(self, data, source):
         remote = source == self.upstream
         if remote and self.client is None:
@@ -105,7 +96,7 @@ class Gateway:
             if dialog is None:
                 if len(self.dialogs) >= 128:
                     return
-                dialog = self.dialogs[event.id] = Dialog(event, peer_identity(message, remote))
+                dialog = self.dialogs[event.id] = Dialog(event)
             elif dialog.state == 'challenged' and event.remote == dialog.initial.remote and event.from_tag == dialog.initial.from_tag and event.seq > dialog.initial.seq:
                 dialog.initial, dialog.state = event, 'inviting'
         # Reject unsupported remote body types rather than bypass the media tunnel.
@@ -124,8 +115,6 @@ class Gateway:
             dialog.observe(event)
             if dialog.state in ('closed','challenged') and before != dialog.state:
                 self.release(event.id)
-            if before == 'established' and dialog.state == 'closed':
-                self.save_qso(dialog, 'Remote BYE' if remote else 'Local BYE')
 
     def tick(self):
         for _ in range(64):
@@ -152,10 +141,9 @@ class Gateway:
                 dialog.state, dialog.touched = 'closed', now
 
     def close(self):
-        for key, dialog in self.dialogs.items():
-            if dialog.state == 'established':
-                self.save_qso(dialog, 'Gateway stopped; end approximate')
+        for key in list(self.dialogs):
             self.release(key)
+        self.dialogs.clear()
         self.sip.close()
 
 

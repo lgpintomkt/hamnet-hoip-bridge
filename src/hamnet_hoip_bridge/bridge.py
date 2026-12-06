@@ -4,7 +4,6 @@ import gc
 from tempfile import TemporaryDirectory
 import re
 import time
-from hmac import compare_digest
 
 import pjsua2 as pj
 
@@ -43,38 +42,64 @@ class Leg(pj.Call):
         self.finished = False
         self.prompt_stage = None
         self.player = None
+        self.prompt_media = None
+        self.prompt_retry_at = 0.0
+
+    def stop_prompt(self):
+        # Disconnect the audio source before destroying it or joining the calls.
+        player, media = self.player, self.prompt_media
+        self.player = None
+        self.prompt_media = None
+        self.prompt_stage = None
+        self.prompt_retry_at = 0.0
+        if player is not None and media is not None:
+            try:
+                player.stopTransmit(media)
+            except pj.Error:
+                pass  # The port may already have been removed.
 
     def prompt(self, stage):
-        if self.prompt_stage == stage:
+        if self.prompt_stage == stage or self.finished:
             return
+        if time.monotonic() < self.prompt_retry_at:
+            return
+        if self.player is not None:
+            self.stop_prompt()
         try:
             media = self.getAudioMedia(-1)
         except pj.Error:
-            return  # Retry when the audio stream becomes active.
+            return  # Retry when SIP audio becomes active.
         try:
             player = pj.AudioMediaPlayer()
             player.createPlayer(self.bridge.prompts[stage], pj.PJMEDIA_FILE_NO_LOOP)
             player.startTransmit(media)
-            self.player = player
-            self.prompt_stage = stage
         except pj.Error as exc:
-            print(f"{utc()} Aviso: tom indisponível (PJSIP {exc.status}).")
+            # Do not mark the tone as playing when the connection fails.
+            self.prompt_retry_at = time.monotonic() + 1.0
+            print(f"{utc()} Dial tone unavailable (PJSIP {exc.status}); retrying.")
+            return
+        self.player = player
+        self.prompt_media = media
+        self.prompt_stage = stage
+        print(f"{utc()} Dial tone started (425 Hz).", flush=True)
 
     def onCallState(self, prm):
         info = self.getInfo()
         if info.state == pj.PJSIP_INV_STATE_DISCONNECTED:
             self.finished = True
-            print(f"{utc()} {self.account_name}: chamada terminada (SIP {info.lastStatusCode}).")
+            self.stop_prompt()
+            print(f"{utc()} {self.account_name}: call ended (SIP {info.lastStatusCode}).")
         elif info.state == pj.PJSIP_INV_STATE_CONFIRMED:
             if self is self.bridge.incoming and self.bridge.stage == "answering":
-                self.bridge.stage = "pin"
-                self.bridge.deadline = time.monotonic() + 40
-                print(f"{utc()} {self.account_name}: chamada confirmada. Marcar PIN# e depois destino#.")
+                self.bridge.stage = "number"
+                self.bridge.deadline = time.monotonic() + 45
+                print(f"{utc()} {self.account_name}: call confirmed. Dial destination followed by #.")
             else:
-                print(f"{utc()} {self.account_name}: chamada confirmada.")
+                print(f"{utc()} {self.account_name}: call confirmed.")
 
     def onDtmfDigit(self, prm):
-        if self is self.bridge.incoming and self.bridge.stage in ("pin", "number"):
+        if self is self.bridge.incoming and self.bridge.stage == "number":
+            self.stop_prompt()
             self.bridge.digit(prm.digit)
 
     def onCallMediaState(self, prm):
@@ -89,14 +114,14 @@ class Account(pj.Account):
         self.name = name
 
     def onRegState(self, prm):
-        print(f"{utc()} {self.name}: registo SIP {prm.code}")
+        print(f"{utc()} {self.name}: SIP registration {prm.code}")
 
     def onIncomingCall(self, prm):
         call = Leg(self, prm.callId)
         b = self.bridge
-        print(f"{utc()} Chamada recebida na conta {self.name} (estado da ponte: {b.stage}).")
+        print(f"{utc()} Incoming call on {self.name} (bridge state: {b.stage}).")
         if b.incoming or b.outgoing:
-            print(f"{utc()} A rejeitar chamada: ponte ocupada (486).")
+            print(f"{utc()} Rejecting call: bridge busy (486).")
             b.rejected.append(call)
             try:
                 call.answer(options(486))
@@ -109,18 +134,17 @@ class Account(pj.Account):
         b.stage = "answering"
         b.buffer = ""
         b.deadline = time.monotonic() + 40
-        print(f"{utc()} {self.name}: a tentar atender.")
+        print(f"{utc()} {self.name}: answering.")
         try:
             call.answer(options(200))
         except pj.Error as exc:
-            print(f"{utc()} Falha ao atender na conta {self.name}: erro PJSIP {exc.status}.")
+            print(f"{utc()} Failed to answer on {self.name}: PJSIP error {exc.status}.")
             b.stage = "end"
             return
 
 
 class Bridge:
-    def __init__(self, pin, domain, hoip_domain):
-        self.pin = pin
+    def __init__(self, domain, hoip_domain):
         self.domains = {"HAMNET": domain, "HOIP": hoip_domain}
         self.accounts = {}
         self.target = None
@@ -131,7 +155,7 @@ class Bridge:
         self.deadline = 0
 
     def digit(self, digit):
-        if self.stage not in ("pin", "number"):
+        if self.stage != "number":
             return
         if digit != "#":
             if not re.fullmatch(r"[0-9]", digit) or len(self.buffer) >= 32:
@@ -140,11 +164,7 @@ class Bridge:
             self.buffer += digit
             return
         value, self.buffer = self.buffer, ""
-        if self.stage == "pin":
-            self.stage = "number" if compare_digest(value, self.pin) else "end"
-            print("PIN aceite." if self.stage == "number" else "PIN recusado.", flush=True)
-            self.deadline = time.monotonic() + 45
-        elif re.fullmatch(r"[0-9]{6}" if self.target == "HOIP" else r"[0-9]{8,32}", value):
+        if re.fullmatch(r"[0-9]{5,6}" if self.target == "HOIP" else r"[0-9]{8,32}", value):
             self.buffer = value
             self.stage = "dial"
         else:
@@ -153,19 +173,19 @@ class Bridge:
     def update_media(self):
         if not self.incoming or not self.outgoing:
             return
-        if self.stage != "talk":
+        if self.stage not in ("ringing", "talk"):
             return
         try:
             a = self.incoming.getAudioMedia(-1)
             b = self.outgoing.getAudioMedia(-1)
         except pj.Error:
-            return  # O outro canal ainda não tem áudio ativo.
+            return  # The other leg does not have active audio yet.
         try:
             a.startTransmit(b)
             b.startTransmit(a)
         except pj.Error:
             self.stage = "end"
-            print("Falha ao unir os canais de áudio.")
+            print("Failed to connect audio streams.")
 
     def tick(self):
         self.rejected[:] = [c for c in self.rejected if not c.finished]
@@ -173,10 +193,13 @@ class Bridge:
             return
         if any(c and c.finished for c in (self.incoming, self.outgoing)):
             self.stage = "end"
-        if self.stage in ("pin", "number"):
-            self.incoming.prompt(self.stage)
+        if self.incoming:
+            if self.stage == "number" and not self.buffer:
+                self.incoming.prompt(self.stage)
+            elif self.incoming.player is not None:
+                self.incoming.stop_prompt()
         if self.stage == "dial":
-            print(f"{utc()} A marcar o destino pela conta {self.target}.")
+            print(f"{utc()} Dialing destination through {self.target}.")
             self.stage = "ringing"
             self.deadline = time.monotonic() + 60
             self.outgoing = Leg(self.accounts[self.target])
@@ -199,7 +222,7 @@ class Bridge:
                         try:
                             call.hangup(options())
                         except pj.Error:
-                            pass  # Pode já estar a desligar.
+                            pass  # The call may already be disconnecting.
                     else:
                         call.finished = True
             if all(not c or c.finished for c in (self.incoming, self.outgoing)):
@@ -229,10 +252,10 @@ def configure_routes(ep, hamnet, hoip, gateway_port, client_port):
     hamnet.mediaConfig.transportConfig.publicAddress = "127.0.0.1"
 
 
-def run_bridge(hamnet_credentials, hoip_credentials, pin, gateway_port=15061, client_port=15062):
+def run_bridge(hamnet_credentials, hoip_credentials, gateway_port=15061, client_port=15062):
     hamnet_settings = hamnet_credentials.as_tuple()
     hoip_settings = hoip_credentials.as_tuple()
-    b = Bridge(pin, hamnet_settings[0], hoip_settings[0])
+    b = Bridge(hamnet_settings[0], hoip_settings[0])
     prompt_dir = TemporaryDirectory()
     b.prompts = write_prompts(prompt_dir.name)
     ep = pj.Endpoint()
@@ -245,7 +268,7 @@ def run_bridge(hamnet_credentials, hoip_credentials, pin, gateway_port=15061, cl
         cfg.logConfig.msgLogging = 0
         cfg.logConfig.level = 0
         cfg.logConfig.consoleLevel = 0
-        print(f"{utc()} Início da ponte. Gateway HAMNET 127.0.0.1:{gateway_port}", flush=True)
+        print(f"{utc()} Starting bridge. HAMNET gateway 127.0.0.1:{gateway_port}", flush=True)
         ep.libInit(cfg)
         hoip_cfg = account_config(*hoip_settings)
         hamnet_cfg = account_config(*hamnet_settings)
@@ -257,11 +280,15 @@ def run_bridge(hamnet_credentials, hoip_credentials, pin, gateway_port=15061, cl
             accounts.append(account)
             b.accounts[name] = account
             account.create(account_cfg)
-        print("A aguardar chamadas. Ctrl+C para sair.")
+        print("Waiting for calls. Ctrl+C to exit.")
         while True:
             ep.libHandleEvents(25)
             b.tick()
     finally:
+        for call in (b.incoming, b.outgoing):
+            if call is not None:
+                call.stop_prompt()
+        call = None
         ep.hangupAllCalls()
         for _ in range(20):
             ep.libHandleEvents(25)

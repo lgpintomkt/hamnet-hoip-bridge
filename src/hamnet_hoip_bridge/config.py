@@ -20,9 +20,6 @@ class GatewayConfig:
     wireproxy_executable: str = "wireproxy"
     wireproxy_config: str = ""
     startup_timeout: float = 20
-    qso_directory: str = "qso"
-    internet_access: str = ""
-    qso_enabled: bool = True
 
     def __post_init__(self):
         ip = IPv4Address(self.pbx_address)
@@ -71,10 +68,3 @@ def credentials(name, default_host=""):
     auth = os.getenv(prefix + "AUTH") or user
     password = os.getenv(prefix + "PASSWORD") or getpass(f"{name} SIP password: ")
     return SipCredentials(host, user, auth, password)
-
-
-def bridge_pin():
-    pin = os.getenv("BRIDGE_PIN") or getpass("Bridge PIN (6–16 digits): ")
-    if not re.fullmatch(r"[0-9]{6,16}", pin):
-        raise ValueError("PIN must contain 6–16 ASCII digits; no default PIN")
-    return pin
