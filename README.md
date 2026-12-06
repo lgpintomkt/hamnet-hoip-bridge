@@ -12,13 +12,13 @@ A Python SIP/RTP gateway and bidirectional voice bridge between HAMNET and Hams 
 
 1. Dial `238122`.
 2. When you hear the dial tone, enter the desired HOIP extension followed by `#`.
-3. Try the HOIP news channel: `90002#`.
+3. Try the HOIP echo test service: `3194#`.
 
 ### HOIP → HAMNET
 
 1. Dial `400761`.
 2. When you hear the dial tone, enter the desired HAMNET extension followed by `#`.
-3. Try the echo test service: `23720032539210#`.
+3. Try the HAMNET echo test service: `23720032539210#`.
 
 The operational bridge is hosted at a site designed for communications resilience, with:
 
