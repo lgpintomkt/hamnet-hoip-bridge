@@ -1,5 +1,6 @@
 """Minimal SIP framing and dialog state; deliberately not a full SIP stack."""
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import re
 import time
 
@@ -68,9 +69,11 @@ class Event:
 @dataclass
 class Dialog:
     initial: Event
+    peer: str = ''
     state: str = 'inviting'
     to_tag: str = ''
     touched: float = field(default_factory=time.monotonic)
+    answered: datetime | None = None
 
     def tags_match(self, e):
         same = (e.remote == self.initial.remote) != bool(e.code)
@@ -88,6 +91,7 @@ class Dialog:
         if self.state == 'inviting' and e.code and self.permits_sdp(e):
             if 200 <= e.code < 300 and e.to_tag:
                 self.state, self.to_tag = 'answered', e.to_tag
+                self.answered = datetime.now(timezone.utc)
             elif e.code in (401, 407):
                 self.state = 'challenged'
             elif e.code >= 300:
@@ -97,3 +101,12 @@ class Dialog:
         elif self.state in ('answered', 'established') and not e.code and e.method == 'BYE' and self.tags_match(e):
             self.state = 'closed'
         self.touched = time.monotonic()
+
+
+def peer_identity(message, remote):
+    value = message.header('From|f' if remote else 'To|t')
+    angle = re.search(r'<([^>]+)>', value)
+    value = angle[1] if angle else value
+    match = re.search(r'(?i)\b(?:sips?|tel):([^@;?<>\s]+)', value)
+    # Never retain URI passwords, hostnames or arbitrary display text.
+    return match[1].split(':', 1)[0][:128] if match else ''
