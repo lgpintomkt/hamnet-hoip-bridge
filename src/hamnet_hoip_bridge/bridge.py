@@ -98,9 +98,36 @@ class Leg(pj.Call):
                 print(f"{utc()} {self.account_name}: call confirmed.")
 
     def onDtmfDigit(self, prm):
-        if self is self.bridge.incoming and self.bridge.stage == "number":
+        b = self.bridge
+        if self.finished:
+            return
+        if self is b.incoming and b.stage == "number":
             self.stop_prompt()
-            self.bridge.digit(prm.digit)
+            b.digit(prm.digit)
+            return
+        if b.stage != "talk":
+            return
+
+        # RTP telephone events terminate at each SIP leg; relay them explicitly.
+        if self is b.incoming:
+            peer = b.outgoing
+        elif self is b.outgoing:
+            peer = b.incoming
+        else:
+            return
+        if peer is None or peer.finished:
+            return
+        try:
+            if not peer.isActive():
+                return
+            peer.dialDtmf(prm.digit)
+        except pj.Error as exc:
+            print(f"{utc()} DTMF forwarding to {peer.account_name} failed "
+                  f"(PJSIP {exc.status}).", flush=True)
+            return
+        # Avoid logging keypad digits, which may contain access PINs.
+        print(f"{utc()} DTMF forwarded: {self.account_name} -> "
+              f"{peer.account_name}.", flush=True)
 
     def onCallMediaState(self, prm):
         if self in (self.bridge.incoming, self.bridge.outgoing):
