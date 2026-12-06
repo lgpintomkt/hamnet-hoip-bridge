@@ -10,7 +10,7 @@ A Python SIP/RTP gateway and bidirectional voice bridge between HAMNET and Hams 
 
 ### HAMNET → HOIP
 
-1. Dial `237370235232`.
+1. Dial `238122`.
 2. When you hear the dial tone, enter the desired HOIP extension followed by `#`.
 3. Try the HOIP news channel: `90002#`.
 
