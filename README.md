@@ -1,15 +1,51 @@
 # HAMNET–HOIP Bridge
 
-Experimental Python SIP/RTP gateway and bidirectional bridge between HAMNET and Hams Over IP (HOIP), with WireProxy, SOCKS5 UDP, DTMF authentication and local QSO review/export.
+![HAMNET–HOIP Bridge banner](assets/banner.png)
+
+A Python SIP/RTP gateway and bidirectional voice bridge between HAMNET and Hams Over IP (HOIP), with WireProxy integration, SOCKS5 UDP tunneling, SDP rewriting and DTMF dialing.
+
+## Live deployment
+
+**Status: Live and operational in both directions.**
+
+### HAMNET → HOIP
+
+1. Dial `237370235232`.
+2. When you hear the dial tone, enter the desired HOIP extension followed by `#`.
+3. Try the HOIP news channel: `90002#`.
+
+### HOIP → HAMNET
+
+1. Dial `400761`.
+2. When you hear the dial tone, enter the desired HAMNET extension followed by `#`.
+3. Try the echo test service: `23720032539210#`.
+
+## Features
+
+- Bidirectional SIP calling with PJSUA2.
+- Continuous 425 Hz dial tone that stops when dialing begins.
+- DTMF destination selection with `#` as the terminator.
+- WireProxy process management and SOCKS5 UDP transport.
+- SIP routing, dialog tracking and SDP rewriting for RTP/RTCP.
+- Runtime SIP credentials and configurable local ports.
 
 ## Architecture
 
 ```text
-HOIP SIP <--> PJSUA2 bridge <--> loopback SIP gateway <--> WireProxy <--> HAMNET PBX
-                     RTP <--> local RTP/RTCP pairs <--> SOCKS5 UDP
+HOIP SIP/RTP <--> PJSUA2 bridge <--> Python gateway <--> WireProxy <--> HAMNET PBX
+                                    SIP + RTP/RTCP     WireGuard
 ```
 
-Python 3.12+; gateway and QSO commands use only the standard library. The bridge requires native `pjsua2` bindings compatible with your Python/platform (the original targeted Windows x64/Python 3.12 with pjsua2-python). Install those separately; no native binaries are bundled. Install WireProxy separately and provide a private working WireGuard/WireProxy configuration. The package does not create a VPN configuration or fetch binaries.
+The gateway runs on loopback and forwards HAMNET signaling through a WireProxy UDP tunnel. Media is relayed through SOCKS5 UDP associations. HOIP uses a separate SIP transport.
+
+## Requirements
+
+- Python 3.12 or later.
+- Native `pjsua2` Python bindings compatible with the host platform and Python version.
+- WireProxy executable and a working private WireProxy configuration.
+- SIP accounts and network access for HAMNET and HOIP.
+
+Install PJSUA2 and WireProxy separately. The package does not bundle native binaries or VPN credentials.
 
 ## Installation
 
@@ -18,38 +54,44 @@ python -m pip install .
 hamnet-hoip --help
 ```
 
-Copy `examples/config.example.toml` to `config.toml`. Replace documentation-only addresses and set `media_network` to the authorized HAMNET network (the original used `44.128.0.0/10`). Configure WireProxy's SOCKS listener on loopback port 1080 and its SIP UDP tunnel on loopback port 15060, forwarding to your PBX. Set `wireproxy_config` to your own private file. The gateway owns the WireProxy process and stops it on exit.
+Copy `examples/config.example.toml` to `config.toml` and set the PBX address, port, authorized media network and WireProxy configuration path. Configure WireProxy with a loopback SOCKS5 listener on port 1080 and a UDP tunnel on loopback port 15060 forwarding to the HAMNET PBX. Use matching ports in `config.toml`.
 
-Start two terminals:
+## Configuration
+
+| Variable | Purpose |
+| --- | --- |
+| `HAMNET_SIP_HOST` | HAMNET SIP server; defaults to the configured PBX |
+| `HAMNET_SIP_USER` | HAMNET SIP user |
+| `HAMNET_SIP_AUTH` | Optional authentication username |
+| `HAMNET_SIP_PASSWORD` | HAMNET SIP password |
+| `HOIP_SIP_HOST` | HOIP SIP server |
+| `HOIP_SIP_USER` | HOIP SIP user |
+| `HOIP_SIP_AUTH` | Optional authentication username |
+| `HOIP_SIP_PASSWORD` | HOIP SIP password |
+
+The CLI prompts for required values when environment variables are unset. Password prompts are hidden. Authentication usernames default to the corresponding SIP user. `.env.example` lists supported variables; it is not loaded automatically. Keep private configuration files and credentials outside version control.
+
+## Running
+
+Start the gateway in one terminal:
 
 ```sh
 hamnet-hoip --config config.toml gateway
+```
+
+Start the bridge in a second terminal:
+
+```sh
 hamnet-hoip --config config.toml bridge
 ```
 
-The bridge prompts for SIP users, passwords and PIN if not present in the environment. `HAMNET_SIP_HOST` defaults to the configured PBX; `HOIP_SIP_HOST` must be supplied. Optional `*_SIP_AUTH` defaults to the corresponding user. See `.env.example` for environment variable names (not loaded automatically). Avoid storing passwords in shell history. Use `PIN#destination#` after answering; HOIP destinations require six digits, HAMNET destinations 8–32 digits, as in the original. The PIN must be 6–16 digits with no default.
+After answering, the bridge plays a 425 Hz dial tone. Enter the destination followed by `#` within 45 seconds. HOIP destinations accept 5–6 digits; HAMNET destinations accept 8–32 digits. One bridged call can be active at a time.
 
-## QSO logging
+## Deployment considerations
 
-Local JSON records are created only after an established SIP dialog (INVITE/2xx/ACK) ends. They are pending until reviewed. No audio is recorded. Optional `qso/callsign-map.csv` with columns `Peer,Callsign` maps SIP extensions to callsigns. Review after stopping the gateway; do not run concurrent review/export processes.
+Restrict inbound callers and outbound destinations using SIP provider, PBX and firewall policies. Keep WireProxy listeners on loopback. SIP and RTP use UDP; WireGuard protects the tunneled leg. The gateway supports IPv4, a single audio stream, separate RTP/RTCP ports and symmetric RTP. ICE, SRTP and RTCP multiplexing are not supported.
 
-```sh
-hamnet-hoip qso-list
-hamnet-hoip qso-review <id> --confirm --callsign <callsign>
-hamnet-hoip qso-review <id> --discard
-hamnet-hoip qso-export
-```
-
-Confirmed records export to `HAMNET-QSO.csv` and `HAMNET-QSO.adi`. Digital voice over Internet is recorded, without invented RF frequency or band. This is not an RF award-credit log. Existing PowerShell QSO JSON records are not automatically migrated.
-
-## Security and limitations
-
-- Loopback only; one fixed SIP client endpoint. The original LAN option is intentionally removed. SIP and RTP are unencrypted at the application layer; the WireGuard tunnel protects only its own leg. Trusted networks only. No full SIP proxy, IPv6, ICE, SRTP, RTCP mux, active non-audio media or multiple audio streams. Symmetric RTP required. The original notes a WireProxy 1.1.3 UDP listener issue; verify your installed version and interoperability.
-- DTMF PIN is an access check, not strong identity authentication. Limit access at the PBX/firewall; the bridge is not intended for public/untrusted callers. One active bridged call at a time.
-- Remote SDP is rewritten only for tracked dialogs; destinations are restricted to the configured IPv4 network. Unsupported SDP is dropped rather than sent directly. SOCKS associations depend on the local WireProxy relay behavior.
-- Native SIP message logging is disabled. Local QSO files contain peer identifiers; protect them and do not commit them. Optional `--log-file` rotates Python diagnostics. WireProxy output is suppressed; troubleshoot it separately.
-- The original Windows QSO popup is replaced by explicit CLI review. Persistent worker supervisor is replaced by direct process management, without automatic restart. No live SIP/PJSUA2/WireProxy interoperability test has been performed.
-- No license is asserted; choose a license after confirming rights to publish the original code.
+Native SIP message logging is disabled. Optional gateway diagnostics can be written to a rotating local file using `--log-file` before the command name. WireProxy runs as a managed subprocess and stops when the gateway exits.
 
 ## Development
 
@@ -57,3 +99,5 @@ Confirmed records export to `HAMNET-QSO.csv` and `HAMNET-QSO.adi`. Digital voice
 python -m pip install -e .
 python -m unittest discover -s tests -v
 ```
+
+The unit tests cover configuration, SIP dialog handling, SDP rewriting, SOCKS5 framing, gateway routing, dialing and audio tone generation. End-to-end testing requires the native SIP bindings, WireProxy and access to both networks.
