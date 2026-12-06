@@ -72,7 +72,7 @@ flowchart LR
 | Interconnected VoIP networks | Opportunities for broader international communication through existing peer networks, such as MeshPhone, AmateurWire and NZSIP, where the necessary dialing and routing are supported. |
 | Emergency communications | Additional voice communication paths for amateur-radio operators coordinating during infrastructure disruptions. |
 
-Calls to individual services depend on the destination network's policies, numbering plan and availability. This bridge supports 5–6 digit HOIP extensions and 8–32 digit HAMNET extensions. Existing peer-network links may require longer dial strings, separate routing or additional DTMF handling; not every route in the diagram is directly reachable through this implementation.
+Calls to individual services depend on the destination network's policies, numbering plan and availability. This bridge accepts 2–32 digit HOIP destinations and 8–32 digit HAMNET destinations, including leading zeros. The complete number is passed unchanged to the destination SIP provider. Existing peer-network links may require additional DTMF dialing or specific account permissions; not every route in the diagram has been verified through this implementation.
 
 For current network and service directories, see the [HOIP reference lists](https://hamsoverip.github.io/wiki/reference/), [HOIP service overview](https://hamsoverip.github.io/wiki/about/) and [HAMNET network overview](https://uska.ch/en/radio-amateurs/operation/digital-networks/hamnet/).
 
@@ -85,6 +85,8 @@ From HOIP Premium, users can access the MeshPhone gateway as follows:
 1. Dial `91030478`.
 2. Wait for the second dial tone.
 3. Enter the desired seven-digit MeshPhone number using DTMF. For example, dial `9732193` to join a MeshPhone conference room.
+
+To test this route through the bridge from HAMNET, dial `238122`, enter `91030478#` at the bridge dial tone, then wait for the MeshPhone dial tone and enter the seven-digit destination (for example, `9732193`). The initial `#` submits the gateway number to HOIP; subsequent digits are forwarded to the remote call rather than collected as a new bridge destination. This route has been reported working on HOIP Premium; availability through the bridge depends on the bridge account's routing permissions and must be verified with live calls. Other linked-network destinations, including `910304` followed by a supported three-digit gateway code, can likewise be attempted without prefix rewriting. See the [linked-network directory](https://hamsoverip.github.io/wiki/reference/linked/) for network-specific dialing instructions.
 
 HAMNET users can join the same conference by dialing `9732193` directly through their existing MeshPhone integration. MeshPhone and HAMNET can already call each other directly, including without a conventional telephone extension where direct addressing is supported.
 
@@ -184,7 +186,7 @@ Start the bridge in a second terminal:
 hamnet-hoip --config config.toml bridge
 ```
 
-After answering, the bridge plays a 425 Hz dial tone. Enter the destination followed by `#` within 45 seconds. HOIP destinations accept 5–6 digits; HAMNET destinations accept 8–32 digits. One bridged call can be active at a time.
+After answering, the bridge plays a 425 Hz dial tone. Enter the destination followed by `#` within 45 seconds. HOIP destinations accept 2–32 digits; HAMNET destinations accept 8–32 digits. After the initial destination is submitted, DTMF is relayed in both directions during confirmed calls and during ringing when both legs have available audio (early media). Wait for the remote dial tone or prompt before entering further digits. The existing 60-second outbound setup timeout still applies until the outgoing call is confirmed. One bridged call can be active at a time.
 
 ## Deployment considerations
 
@@ -199,7 +201,7 @@ python -m pip install -e .
 python -m unittest discover -s tests -v
 ```
 
-The unit tests cover configuration, SIP dialog handling, SDP rewriting, SOCKS5 framing, gateway routing, dialing and audio tone generation. End-to-end testing requires the native SIP bindings, WireProxy and access to both networks.
+The unit tests cover configuration, SIP dialog handling, SDP rewriting, SOCKS5 framing, gateway routing, dialing, DTMF forwarding (including early media) and audio tone generation. End-to-end testing requires the native SIP bindings, WireProxy and access to both networks.
 
 ## Maintainer and contact
 
