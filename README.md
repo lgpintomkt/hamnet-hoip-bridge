@@ -200,3 +200,16 @@ python -m unittest discover -s tests -v
 ```
 
 The unit tests cover configuration, SIP dialog handling, SDP rewriting, SOCKS5 framing, gateway routing, dialing and audio tone generation. End-to-end testing requires the native SIP bindings, WireProxy and access to both networks.
+
+## Maintainer and contact
+
+The HAMNET-HOIP Bridge and its Python package are developed and maintained by **Luís Pinto (CR7CKE)**.
+
+| Contact | Details |
+| --- | --- |
+| Name | Luís Pinto |
+| Callsign | CR7CKE |
+| DMR ID | `2680920` |
+| Personal HOIP extension | `400753` |
+
+For technical questions, feedback, interoperability testing or assistance with deploying an independent bridge, contact the maintainer via HOIP or open an issue in this repository.
