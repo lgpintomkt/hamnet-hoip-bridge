@@ -214,3 +214,7 @@ The HAMNET-HOIP Bridge and its Python package are developed and maintained by **
 | Personal HOIP extension | `400753` |
 
 For technical questions, feedback, interoperability testing or assistance with deploying an independent bridge, contact the maintainer via HOIP or open an issue in this repository.
+
+## Acknowledgement and Thanks
+
+I would like to thank [CT7AFY](https://www.qrz.com/db/CT7AFY) for all the testing and collaboration during the implementation of this bridge. 73.
