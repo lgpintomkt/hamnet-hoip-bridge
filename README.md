@@ -210,6 +210,7 @@ The HAMNET-HOIP Bridge and its Python package are developed and maintained by **
 | Name | Luís Pinto |
 | Callsign | CR7CKE |
 | DMR ID | `2680920` |
+| Personal HAMNET VoIP extension | `237370235232` | 
 | Personal HOIP extension | `400753` |
 
 For technical questions, feedback, interoperability testing or assistance with deploying an independent bridge, contact the maintainer via HOIP or open an issue in this repository.
