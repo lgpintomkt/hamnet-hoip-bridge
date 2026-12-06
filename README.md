@@ -8,6 +8,8 @@ A Python SIP/RTP gateway and bidirectional voice bridge between HAMNET and Hams 
 
 **Status: Live and operational in both directions.**
 
+See official [announcement](https://radioamador.online/f/hamnet-e-hams-over-ip-j%C3%A1-permitem-chamadas-nos-dois-sentidos) (in Portuguese).
+
 ### HAMNET → HOIP
 
 1. Dial `238122`.
