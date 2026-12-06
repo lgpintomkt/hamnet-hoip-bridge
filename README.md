@@ -46,7 +46,7 @@ flowchart LR
     O["HOIP<br/>Hams Over IP"]
     M["MeshPhone<br/>AREDN mesh telephony"]
     H <--> B <--> O
-    H <-->|"Existing links where configured"| M
+    H <--> M
     M <--> O
     O <--> A["AmateurWire"]
     O <--> G["Global World VoIP"]
