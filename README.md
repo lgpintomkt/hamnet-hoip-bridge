@@ -188,7 +188,11 @@ Start the bridge in a second terminal:
 hamnet-hoip --config config.toml bridge
 ```
 
-After answering, the bridge plays a 425 Hz dial tone. Enter the destination followed by `#` within 45 seconds. HOIP destinations accept 2–32 digits; HAMNET destinations accept 8–32 digits. After the initial destination is submitted, DTMF is relayed in both directions during confirmed calls and during ringing when both legs have available audio (early media). Wait for the remote dial tone or prompt before entering further digits. The existing 60-second outbound setup timeout still applies until the outgoing call is confirmed. One bridged call can be active at a time.
+After answering, the bridge plays a 425 Hz dial tone. Enter the destination followed by `#` within 45 seconds. HOIP destinations accept 2–32 digits; HAMNET destinations accept 8–32 digits. After the initial destination is submitted, DTMF is relayed in both directions during confirmed calls and during ringing when both legs have available audio (early media). Wait for the remote dial tone or prompt before entering further digits. The existing 60-second outbound setup timeout still applies until the outgoing call is confirmed. Multiple independent bridged calls can be active simultaneously, including calls initiated from both networks. Each session has its own dialing buffer, timers, SIP legs and audio connections.
+
+## Concurrent calls
+
+Set `max_sessions` in `[gateway]` to the desired shared conversation limit (default 2, range 1–16). Set `max_media_allocations` to at least four times that limit (default 16, maximum 128). Restart both processes after changing these values. The native PJSIP build must support at least `2 * max_sessions + 2` SIP calls and enough conference ports; both PBXs must permit simultaneous calls on the registered accounts. Capacity above the default requires deployment-specific verification. Calls above the session limit are rejected with SIP 486 when the native stack has capacity to accept the INVITE. The gateway still uses one local SIP client, not one client per conversation.
 
 ## Deployment considerations
 
