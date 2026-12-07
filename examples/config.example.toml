@@ -10,3 +10,7 @@ socks_port = 1080
 wireproxy_executable = "wireproxy"
 wireproxy_config = "hamnet.conf"
 startup_timeout = 20
+
+# Shared capacity across both calling directions.
+max_sessions = 2
+max_media_allocations = 16

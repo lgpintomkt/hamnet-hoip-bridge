@@ -35,10 +35,11 @@ def account_config(host, user, auth, password):
 
 
 class Leg(pj.Call):
-    def __init__(self, account, call_id=pj.PJSUA_INVALID_ID):
+    def __init__(self, account, call_id=pj.PJSUA_INVALID_ID, session=None):
         super().__init__(account, call_id)
         self.account_name = account.name
         self.bridge = account.bridge
+        self.session = session
         self.finished = False
         self.prompt_stage = None
         self.player = None
@@ -90,16 +91,16 @@ class Leg(pj.Call):
             self.stop_prompt()
             print(f"{utc()} {self.account_name}: call ended (SIP {info.lastStatusCode}).")
         elif info.state == pj.PJSIP_INV_STATE_CONFIRMED:
-            if self is self.bridge.incoming and self.bridge.stage == "answering":
-                self.bridge.stage = "number"
-                self.bridge.deadline = time.monotonic() + 45
+            if self.session and self is self.session.incoming and self.session.stage == "answering":
+                self.session.stage = "number"
+                self.session.deadline = time.monotonic() + 45
                 print(f"{utc()} {self.account_name}: call confirmed. Dial destination followed by #.")
             else:
                 print(f"{utc()} {self.account_name}: call confirmed.")
 
     def onDtmfDigit(self, prm):
-        b = self.bridge
-        if self.finished:
+        b = self.session
+        if self.finished or b is None:
             return
         if self is b.incoming and b.stage == "number":
             self.stop_prompt()
@@ -138,8 +139,8 @@ class Leg(pj.Call):
               f"{peer.account_name}.", flush=True)
 
     def onCallMediaState(self, prm):
-        if self in (self.bridge.incoming, self.bridge.outgoing):
-            self.bridge.update_media()
+        if self.session and self in (self.session.incoming, self.session.outgoing):
+            self.session.update_media()
 
 
 class Account(pj.Account):
@@ -154,8 +155,8 @@ class Account(pj.Account):
     def onIncomingCall(self, prm):
         call = Leg(self, prm.callId)
         b = self.bridge
-        print(f"{utc()} Incoming call on {self.name} (bridge state: {b.stage}).")
-        if b.incoming or b.outgoing:
+        print(f"{utc()} Incoming call on {self.name} ({len(b.sessions)} active sessions).")
+        if not b.accepting or len(b.sessions) >= b.max_sessions:
             print(f"{utc()} Rejecting call: bridge busy (486).")
             b.rejected.append(call)
             try:
@@ -164,7 +165,10 @@ class Account(pj.Account):
                 if not call.isActive():
                     call.finished = True
             return
-        b.target = "HOIP" if self.name == "HAMNET" else "HAMNET"
+        session = CallSession(b, self.name)
+        call.session = session
+        b.sessions.append(session)
+        b = session
         b.incoming = call
         b.stage = "answering"
         b.buffer = ""
@@ -178,13 +182,12 @@ class Account(pj.Account):
             return
 
 
-class Bridge:
-    def __init__(self, domain, hoip_domain):
-        self.domains = {"HAMNET": domain, "HOIP": hoip_domain}
-        self.accounts = {}
-        self.target = None
+class CallSession:
+    def __init__(self, bridge, source):
+        self.domains = bridge.domains
+        self.accounts = bridge.accounts
+        self.target = "HOIP" if source == "HAMNET" else "HAMNET"
         self.incoming = self.outgoing = None
-        self.rejected = []
         self.stage = "idle"
         self.buffer = ""
         self.deadline = 0
@@ -225,7 +228,6 @@ class Bridge:
             print("Failed to connect audio streams.")
 
     def tick(self):
-        self.rejected[:] = [c for c in self.rejected if not c.finished]
         if self.incoming is None and self.outgoing is None:
             return
         if any(c and c.finished for c in (self.incoming, self.outgoing)):
@@ -239,7 +241,7 @@ class Bridge:
             print(f"{utc()} Dialing destination through {self.target}.")
             self.stage = "ringing"
             self.deadline = time.monotonic() + 60
-            self.outgoing = Leg(self.accounts[self.target])
+            self.outgoing = Leg(self.accounts[self.target], session=self)
             try:
                 self.outgoing.makeCall(f"sip:{self.buffer}@{self.domains[self.target]}", options())
             except pj.Error:
@@ -247,9 +249,15 @@ class Bridge:
                 if not self.outgoing.isActive():
                     self.outgoing.finished = True
             self.buffer = ""
-        if self.stage == "ringing" and self.outgoing.getInfo().state == pj.PJSIP_INV_STATE_CONFIRMED:
-            self.stage = "talk"
-            self.update_media()
+        if self.stage == "ringing":
+            try:
+                confirmed = self.outgoing.getInfo().state == pj.PJSIP_INV_STATE_CONFIRMED
+            except pj.Error:
+                self.stage = "end"
+            else:
+                if confirmed:
+                    self.stage = "talk"
+                    self.update_media()
         if self.stage != "talk" and time.monotonic() >= self.deadline:
             self.stage = "end"
         if self.stage == "end":
@@ -263,9 +271,41 @@ class Bridge:
                     else:
                         call.finished = True
             if all(not c or c.finished for c in (self.incoming, self.outgoing)):
+                for call in (self.incoming, self.outgoing):
+                    if call is not None:
+                        call.session = None
                 self.incoming = self.outgoing = None
                 self.buffer = ""
                 self.stage = "idle"
+
+
+class Bridge:
+    def __init__(self, domain, hoip_domain, max_sessions=2):
+        self.domains = {"HAMNET": domain, "HOIP": hoip_domain}
+        self.accounts = {}
+        self.sessions = []
+        self.rejected = []
+        self.max_sessions = max_sessions
+        self.accepting = True
+
+    def tick(self):
+        self.rejected[:] = [c for c in self.rejected if not c.finished]
+        for session in list(self.sessions):
+            try:
+                session.tick()
+            except pj.Error:
+                session.stage = "end"
+                print(f"{utc()} SIP session error; ending affected session.")
+            if session.stage == "idle":
+                self.sessions.remove(session)
+
+    def shutdown(self):
+        self.accepting = False
+        for session in self.sessions:
+            session.stage = "end"
+            for call in (session.incoming, session.outgoing):
+                if call is not None:
+                    call.stop_prompt()
 
 
 def create_udp_transport(ep, local_ip="", port=0):
@@ -289,10 +329,10 @@ def configure_routes(ep, hamnet, hoip, gateway_port, client_port):
     hamnet.mediaConfig.transportConfig.publicAddress = "127.0.0.1"
 
 
-def run_bridge(hamnet_credentials, hoip_credentials, gateway_port=15061, client_port=15062):
+def run_bridge(hamnet_credentials, hoip_credentials, gateway_port=15061, client_port=15062, max_sessions=2):
     hamnet_settings = hamnet_credentials.as_tuple()
     hoip_settings = hoip_credentials.as_tuple()
-    b = Bridge(hamnet_settings[0], hoip_settings[0])
+    b = Bridge(hamnet_settings[0], hoip_settings[0], max_sessions)
     prompt_dir = TemporaryDirectory()
     b.prompts = write_prompts(prompt_dir.name)
     ep = pj.Endpoint()
@@ -300,6 +340,7 @@ def run_bridge(hamnet_credentials, hoip_credentials, gateway_port=15061, client_
     accounts = []
     try:
         cfg = pj.EpConfig()
+        cfg.uaConfig.maxCalls = 2 * max_sessions + 2
         cfg.uaConfig.threadCnt = 0
         cfg.uaConfig.mainThreadOnly = True
         cfg.logConfig.msgLogging = 0
@@ -322,14 +363,18 @@ def run_bridge(hamnet_credentials, hoip_credentials, gateway_port=15061, client_
             ep.libHandleEvents(25)
             b.tick()
     finally:
-        for call in (b.incoming, b.outgoing):
-            if call is not None:
-                call.stop_prompt()
-        call = None
+        b.shutdown()
         ep.hangupAllCalls()
         for _ in range(20):
             ep.libHandleEvents(25)
-        b.incoming = b.outgoing = None
+            b.tick()
+        for session in b.sessions:
+            for call in (session.incoming, session.outgoing):
+                if call is not None:
+                    call.session = None
+            session.incoming = session.outgoing = None
+        call = None
+        b.sessions.clear()
         b.accounts.clear()
         b.rejected.clear()
         for account in accounts:
