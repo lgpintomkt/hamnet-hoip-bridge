@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from hamnet_hoip_bridge.config import GatewayConfig, SipCredentials
 from hamnet_hoip_bridge.sip import Message, Dialog, Event
 from hamnet_hoip_bridge.sdp import audio_only_sdp, rewrite_sdp
@@ -139,3 +139,27 @@ class CoreTests(unittest.TestCase):
         g.forward(packet('BYE sip:x@example.invalid SIP/2.0','BYE',2,('b','a')),upstream)
         self.assertEqual(g.dialogs['test'].state,'closed')
         g.close()
+
+    def test_media_capacity_and_independent_release(self):
+        cfg = GatewayConfig('192.0.2.10', media_network='192.0.2.0/24',
+                            max_sessions=2, max_media_allocations=8)
+        gateway = Gateway(cfg, Mock())
+        def sock(port):
+            return Mock(getsockname=Mock(return_value=('127.0.0.1', port)))
+        def channel(local, target, socks_port):
+            return Mock(local=local)
+        with patch('hamnet_hoip_bridge.gateway.udp_socket', side_effect=sock), \
+             patch('hamnet_hoip_bridge.gateway.MediaChannel', side_effect=channel):
+            for i in range(8):
+                gateway.allocate(str(i), ('192.0.2.10', 4000), ('192.0.2.10', 4001))
+            with self.assertRaises(ValueError):
+                gateway.allocate('overflow', ('192.0.2.10', 4000), ('192.0.2.10', 4001))
+            pairs = list(gateway.media.values())
+            gateway.release('0')
+            for c in pairs[0]:
+                c.close.assert_called_once()
+            for pair in pairs[1:]:
+                for c in pair:
+                    c.close.assert_not_called()
+            gateway.allocate('replacement', ('192.0.2.10', 4000), ('192.0.2.10', 4001))
+            self.assertEqual(len(gateway.media), 8)
