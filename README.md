@@ -80,21 +80,9 @@ For current network and service directories, see the [HOIP reference lists](http
 
 ### Alternative communication paths through MeshPhone
 
-Existing interconnections can also bring HAMNET and HOIP users together without using the dedicated HAMNET-HOIP bridge. MeshPhone is a practical example of how different amateur-radio telephone networks can share services and provide alternative communication paths.
+Before this bridge, HAMNET and HOIP Premium users could already meet in the same MeshPhone conference (e.g., dial 9732193 from HAMNET, or dial 91030478 from HOIP Premium, wait for the second dial tone, then dial 9732193), but they could not call each other's extensions directly. This is due to the fact that the pre-existing Meshphone gateway only accepts sesven-digit Meshphone destinations and does not accommodate the longer HAMNET telephone numbers.
 
-From HOIP Premium, users can access the MeshPhone gateway as follows:
-
-1. Dial `91030478`.
-2. Wait for the second dial tone.
-3. Enter the desired seven-digit MeshPhone number using DTMF. For example, dial `9732193` to join a MeshPhone conference room.
-
-To test this route through the bridge from HAMNET, dial `238122`, enter `91030478#` at the bridge dial tone, then wait for the MeshPhone dial tone and enter the seven-digit destination (for example, `9732193`). The initial `#` submits the gateway number to HOIP; subsequent digits are forwarded to the remote call rather than collected as a new bridge destination. This route has been reported working on HOIP Premium; availability through the bridge depends on the bridge account's routing permissions and must be verified with live calls. Other linked-network destinations, including `910304` followed by a supported three-digit gateway code, can likewise be attempted without prefix rewriting. See the [linked-network directory](https://hamsoverip.github.io/wiki/reference/linked/) for network-specific dialing instructions.
-
-HAMNET users can join the same conference by dialing `9732193` directly through their existing MeshPhone integration. MeshPhone and HAMNET can already call each other directly, including without a conventional telephone extension where direct addressing is supported.
-
-However, this existing HOIP-to-MeshPhone gateway accepts seven-digit MeshPhone destinations and does not accommodate the longer HAMNET telephone numbers. Although both communities can meet in a shared MeshPhone conference, this indirect route does not provide general direct extension-to-extension calling between HOIP and HAMNET.
-
-This limitation illustrates why the HAMNET-HOIP bridge was developed: shared conferences already offered a way for both communities to communicate, but direct extension-to-extension calling was the missing component.
+**This limitation illustrates why this HAMNET-HOIP bridge was developed: shared conferences already offered a way for both communities to communicate, but direct extension-to-extension calling was the missing component.**
 
 ### Building a more resilient interconnected network
 
