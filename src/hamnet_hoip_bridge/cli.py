@@ -32,7 +32,7 @@ def main(argv=None):
             hamnet = credentials('HAMNET', host)
             if hamnet.host not in (host, cfg.pbx_address if cfg.pbx_port == 5060 else host):
                 raise ValueError('HAMNET SIP host must match gateway PBX')
-            run_bridge(hamnet, credentials('HOIP'), cfg.sip_port, cfg.client_port)
+            run_bridge(hamnet, credentials('HOIP'), cfg.sip_port, cfg.client_port, cfg.max_sessions)
         return 0
     except KeyboardInterrupt:
         return 130
