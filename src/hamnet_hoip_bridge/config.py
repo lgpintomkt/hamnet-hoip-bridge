@@ -20,8 +20,14 @@ class GatewayConfig:
     wireproxy_executable: str = "wireproxy"
     wireproxy_config: str = ""
     startup_timeout: float = 20
+    max_sessions: int = 2
+    max_media_allocations: int = 16
 
     def __post_init__(self):
+        if type(self.max_sessions) is not int or not 1 <= self.max_sessions <= 16:
+            raise ValueError("Invalid session capacity")
+        if type(self.max_media_allocations) is not int or not 4 * self.max_sessions <= self.max_media_allocations <= 128:
+            raise ValueError("Invalid media capacity (need at least four allocations per session)")
         ip = IPv4Address(self.pbx_address)
         network = IPv4Network(self.media_network)
         if ip not in network:

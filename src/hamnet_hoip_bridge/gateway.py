@@ -65,7 +65,7 @@ class Gateway:
         key = (call_id, rtp, rtcp)
         if key in self.media:
             return self.media[key][0].local.getsockname()[1]
-        if len(self.media) >= 4:
+        if len(self.media) >= self.cfg.max_media_allocations:
             raise ValueError('Media capacity reached')
         for port in range(20000, 30000, 2):
             with ExitStack() as stack:
@@ -95,7 +95,11 @@ class Gateway:
         if event and not event.code and event.method == 'INVITE' and event.from_tag and not event.to_tag:
             if dialog is None:
                 if len(self.dialogs) >= 128:
-                    return
+                    # Retire inactive tombstones before refusing new dialogs.
+                    retired = sorted((d.touched, k) for k, d in self.dialogs.items() if d.state == 'closed')
+                    if not retired:
+                        return
+                    del self.dialogs[retired[0][1]]
                 dialog = self.dialogs[event.id] = Dialog(event)
             elif dialog.state == 'challenged' and event.remote == dialog.initial.remote and event.from_tag == dialog.initial.from_tag and event.seq > dialog.initial.seq:
                 dialog.initial, dialog.state = event, 'inviting'

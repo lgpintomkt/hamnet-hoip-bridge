@@ -15,6 +15,7 @@ class DialingTests(unittest.TestCase):
         native.Call = type('Call', (), {})
         native.Account = type('Account', (), {})
         native.PJSUA_INVALID_ID = -1
+        native.Error = type('Error', (Exception,), {})
         self.modules = patch.dict(sys.modules, {'pjsua2': native})
         self.modules.start()
         self.addCleanup(self.modules.stop)
@@ -22,9 +23,9 @@ class DialingTests(unittest.TestCase):
         self.addCleanup(sys.modules.pop, 'hamnet_hoip_bridge.bridge', None)
 
     def dial(self, target, number):
-        bridge = self.bridge_module.Bridge('hamnet.example.invalid', 'hoip.example.invalid')
+        manager = self.bridge_module.Bridge('hamnet.example.invalid', 'hoip.example.invalid')
+        bridge = self.bridge_module.CallSession(manager, 'HAMNET' if target == 'HOIP' else 'HOIP')
         bridge.stage = 'number'
-        bridge.target = target
         for digit in number + '#':
             bridge.digit(digit)
         return bridge
@@ -44,7 +45,7 @@ class DialingTests(unittest.TestCase):
         pj.PJSIP_INV_STATE_CONFIRMED = 5
         with patch.object(self.bridge_module, 'Leg') as leg, patch.object(self.bridge_module, 'options') as options:
             bridge.tick()
-            leg.assert_called_once_with(bridge.accounts['HOIP'])
+            leg.assert_called_once_with(bridge.accounts['HOIP'], session=bridge)
             leg.return_value.makeCall.assert_called_once_with('sip:90002@hoip.example.invalid', options.return_value)
         self.assertEqual(bridge.stage, 'ringing')
         bridge.incoming.hangup.assert_not_called()
@@ -95,3 +96,43 @@ class DialingTests(unittest.TestCase):
                 samples = struct.unpack('<8000h', wav.readframes(8000))
                 crossings = sum(a <= 0 < b for a, b in zip(samples, samples[1:]))
                 self.assertTrue(424 <= crossings <= 426)
+
+    def test_interleaved_dialing_both_directions(self):
+        module = self.bridge_module
+        manager = module.Bridge('hamnet.example.invalid', 'hoip.example.invalid', 3)
+        sources = ('HAMNET', 'HAMNET', 'HOIP')
+        numbers = ('90002', '3192', '237200325392')
+        for source in sources:
+            session = module.CallSession(manager, source)
+            session.stage = 'number'
+            manager.sessions.append(session)
+        for index in range(max(map(len, numbers)) + 1):
+            for session, number in zip(manager.sessions, numbers):
+                if index < len(number) + 1:
+                    session.digit((number + '#')[index])
+        self.assertEqual([s.buffer for s in manager.sessions], list(numbers))
+        self.assertEqual([s.target for s in manager.sessions], ['HOIP', 'HOIP', 'HAMNET'])
+        self.assertTrue(all(s.stage == 'dial' for s in manager.sessions))
+
+    def test_media_and_hangup_are_session_local(self):
+        module = self.bridge_module
+        manager = module.Bridge('h', 'o', 2)
+        for source in ('HAMNET', 'HOIP'):
+            session = module.CallSession(manager, source)
+            session.stage = 'talk'
+            session.incoming = Mock(finished=False, player=None)
+            session.outgoing = Mock(finished=False, player=None)
+            manager.sessions.append(session)
+            session.update_media()
+            a = session.incoming.getAudioMedia.return_value
+            b = session.outgoing.getAudioMedia.return_value
+            a.startTransmit.assert_called_once_with(b)
+            b.startTransmit.assert_called_once_with(a)
+        first, second = manager.sessions
+        first.incoming.finished = True
+        first.outgoing.isActive.return_value = False
+        manager.tick()
+        self.assertEqual(manager.sessions, [second])
+        self.assertEqual(second.stage, 'talk')
+        second.incoming.hangup.assert_not_called()
+        second.outgoing.hangup.assert_not_called()
