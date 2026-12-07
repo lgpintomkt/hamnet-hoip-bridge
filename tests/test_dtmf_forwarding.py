@@ -28,7 +28,8 @@ class DtmfForwardingTests(unittest.TestCase):
             spec.loader.exec_module(cls.module)
 
     def setUp(self):
-        self.bridge = self.module.Bridge("hamnet.test", "hoip.test")
+        self.manager = self.module.Bridge("hamnet.test", "hoip.test")
+        self.bridge = self.module.CallSession(self.manager, "HAMNET")
         self.bridge.stage = "talk"
         self.bridge.incoming = self.make_leg("HAMNET")
         self.bridge.outgoing = self.make_leg("HOIP")
@@ -40,7 +41,7 @@ class DtmfForwardingTests(unittest.TestCase):
 
     def make_leg(self, name):
         return SimpleNamespace(
-            bridge=self.bridge, account_name=name, finished=False,
+            session=self.bridge, account_name=name, finished=False,
             stop_prompt=Mock(), isActive=Mock(return_value=True), dialDtmf=Mock(),
             getAudioMedia=Mock(),
         )
@@ -141,6 +142,21 @@ class DtmfForwardingTests(unittest.TestCase):
         self.receive(self.make_leg("HAMNET"), "1")
         self.incoming.dialDtmf.assert_not_called()
         self.outgoing.dialDtmf.assert_not_called()
+
+    def test_concurrent_reverse_session_does_not_receive_other_digits(self):
+        other = self.module.CallSession(self.manager, "HOIP")
+        other.stage = "talk"
+        other.incoming = self.make_leg("HOIP")
+        other.outgoing = self.make_leg("HAMNET")
+        other.incoming.session = other.outgoing.session = other
+        self.receive(self.incoming, "1")
+        self.receive(other.incoming, "2")
+        self.receive(self.outgoing, "3")
+        self.receive(other.outgoing, "4")
+        self.outgoing.dialDtmf.assert_called_once_with("1")
+        other.outgoing.dialDtmf.assert_called_once_with("2")
+        self.incoming.dialDtmf.assert_called_once_with("3")
+        other.incoming.dialDtmf.assert_called_once_with("4")
 
     def test_missing_peer_is_ignored(self):
         self.bridge.outgoing = None
