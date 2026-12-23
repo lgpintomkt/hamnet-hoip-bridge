@@ -14,3 +14,14 @@ startup_timeout = 20
 # Shared capacity across both calling directions.
 max_sessions = 2
 max_media_allocations = 16
+
+# Read-only HTTP dashboard served by the bridge process.
+[dashboard]
+mode = "off"  # "private" for localhost, "hamnet" for a routed HAMNET interface
+port = 8080
+history_limit = 200
+show_destination = false
+
+# For mode = "hamnet" only, replace both examples with your own settings.
+# bind = "44.130.1.10"
+# allowed_network = "44.128.0.0/10"

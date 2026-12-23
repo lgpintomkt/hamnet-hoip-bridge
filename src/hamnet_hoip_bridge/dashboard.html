@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Calls Dashboard · HAMNET–HOIP Bridge</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script defer src="/dashboard.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <strong>HAMNET ↔ HOIP BRIDGE</strong>
+      <h1>Calls Dashboard</h1>
+      <div id="sync" role="status">Connecting…</div>
+    </div>
+    <div class="controls">
+      <span class="badge" id="mode"></span>
+      <button id="refresh">↻ Refresh</button>
+    </div>
+  </header>
+  <div class="metrics">
+    <article>Active calls<b id="count">—</b></article>
+    <article>Connected now<b id="connected">—</b></article>
+    <article>Completed in history<b id="completed">—</b></article>
+    <article>Average talk time<b id="average">—</b></article>
+  </div>
+  <section>
+    <h2>Active calls</h2>
+    <div id="active"></div>
+  </section>
+  <section>
+    <div class="bar">
+      <h2>Call history</h2>
+      <div class="controls">
+        <select id="direction" aria-label="Direction">
+          <option value="">Both directions</option>
+          <option value="HAMNET">HAMNET → HOIP</option>
+          <option value="HOIP">HOIP → HAMNET</option>
+        </select>
+        <input id="search" aria-label="Search history" type="search" placeholder="Search history…">
+      </div>
+    </div>
+    <div id="history"></div>
+    <footer>
+      <span id="results"></span>
+      <div class="controls">
+        <button disabled id="prev">Previous</button><span id="page"></span><button disabled id="next">Next</button>
+      </div>
+    </footer>
+  </section>
+  <p>Times in UTC · Elapsed includes dialing. Talk time starts when the destination answers.</p>
+</main>
+</body>
+</html>

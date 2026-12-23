@@ -35,7 +35,7 @@ The combination of independent Internet access technologies and layered backup p
 
 [HAMNET](https://hamnet.eu/site/) (High-speed Amateur Radio Multimedia NETwork) provides an IP backbone operated by radio amateurs, including RF-based infrastructure and regional SIP telephone systems. [Hams Over IP (HOIP)](https://hamsoverip.com/) provides a worldwide amateur-radio telephone network with voice services and connections to other VoIP systems.
 
-Both networks are already interconnected with other amateur-radio networks. For example, HAMNET has links to the AREDN ecosystem, including MeshPhone telephony where configured, while HOIP peers with several international VoIP networks. These existing interconnections already provide useful shared services and indirect communication paths, but a direct calling link between HAMNET and HOIP was missing. **This project was developed specifically to fill that gap**, enabling radio amateurs on either network to call extensions on the other without relying on an intermediary network or a shared conference room.
+Both networks are already interconnected with other amateur-radio networks. For example, HAMNET has links to the AREDN ecosystem, including MeshPhone (by N2MH), while HOIP peers with several international VoIP networks. These existing interconnections already provide useful shared services and indirect communication paths, but a direct calling link between HAMNET and HOIP was missing. **This project was developed specifically to fill that gap**, enabling radio amateurs on either network to call extensions on the other without relying on an intermediary network or a shared conference room.
 
 **To the best of our knowledge, this is the first dedicated bridge allowing direct, bidirectional extension dialing between HAMNET and HOIP.** It brings the two telephone systems together without requiring callers to maintain a separate SIP account on the destination network. Radio amateurs can use their existing SIP phones and softphones to reach colleagues on the other system.
 
@@ -80,21 +80,9 @@ For current network and service directories, see the [HOIP reference lists](http
 
 ### Alternative communication paths through MeshPhone
 
-Existing interconnections can also bring HAMNET and HOIP users together without using the dedicated HAMNET-HOIP bridge. MeshPhone is a practical example of how different amateur-radio telephone networks can share services and provide alternative communication paths.
+Before this bridge, HAMNET and HOIP Premium users could already meet in the same MeshPhone conference (e.g., dial 9732193 from HAMNET, or dial 91030478 from HOIP Premium, wait for the second dial tone, then dial 9732193), but they could not call each other's extensions directly. This is due to the fact that the pre-existing Meshphone gateway only accepts sesven-digit Meshphone destinations and does not accommodate the longer HAMNET telephone numbers.
 
-From HOIP Premium, users can access the MeshPhone gateway as follows:
-
-1. Dial `91030478`.
-2. Wait for the second dial tone.
-3. Enter the desired seven-digit MeshPhone number using DTMF. For example, dial `9732193` to join a MeshPhone conference room.
-
-To test this route through the bridge from HAMNET, dial `238122`, enter `91030478#` at the bridge dial tone, then wait for the MeshPhone dial tone and enter the seven-digit destination (for example, `9732193`). The initial `#` submits the gateway number to HOIP; subsequent digits are forwarded to the remote call rather than collected as a new bridge destination. This route has been reported working on HOIP Premium; availability through the bridge depends on the bridge account's routing permissions and must be verified with live calls. Other linked-network destinations, including `910304` followed by a supported three-digit gateway code, can likewise be attempted without prefix rewriting. See the [linked-network directory](https://hamsoverip.github.io/wiki/reference/linked/) for network-specific dialing instructions.
-
-HAMNET users can join the same conference by dialing `9732193` directly through their existing MeshPhone integration. MeshPhone and HAMNET can already call each other directly, including without a conventional telephone extension where direct addressing is supported.
-
-However, this existing HOIP-to-MeshPhone gateway accepts seven-digit MeshPhone destinations and does not accommodate the longer HAMNET telephone numbers. Although both communities can meet in a shared MeshPhone conference, this indirect route does not provide general direct extension-to-extension calling between HOIP and HAMNET.
-
-This limitation illustrates why the HAMNET-HOIP bridge was developed: shared conferences already offered a way for both communities to communicate, but direct extension-to-extension calling was the missing component.
+**This limitation illustrates why this HAMNET-HOIP bridge was developed: shared conferences already offered a way for both communities to communicate, but direct extension-to-extension calling was the missing component.**
 
 ### Building a more resilient interconnected network
 
@@ -194,6 +182,47 @@ After answering, the bridge plays a 425 Hz dial tone. Enter the destination foll
 
 Set `max_sessions` in `[gateway]` to the desired shared conversation limit (default 2, range 1–16). Set `max_media_allocations` to at least four times that limit (default 16, maximum 128). Restart both processes after changing these values. The native PJSIP build must support at least `2 * max_sessions + 2` SIP calls and enough conference ports; both PBXs must permit simultaneous calls on the registered accounts. Capacity above the default requires deployment-specific verification. Calls above the session limit are rejected with SIP 486 when the native stack has capacity to accept the INVITE. The gateway still uses one local SIP client, not one client per conversation.
 
+## Calls dashboard
+
+The optional dashboard runs inside the **bridge** process. Add this section to
+`config.toml` (or edit the existing section), then restart the bridge and open
+[the local dashboard](http://127.0.0.1:8080/).
+
+```toml
+[dashboard]
+mode = "private"
+port = 8080
+history_limit = 200
+show_destination = false
+```
+
+- **Private** binds only to `127.0.0.1`. Omit the section or set `mode = "off"` to disable the listener and call log.
+- **HAMNET** requires a local IPv4 address and an allowed client subnet. Replace the example values below with your own. The bridge host must have a routed interface reachable by viewers. The WireProxy SIP tunnel and SOCKS listener alone do not provide inbound HTTP access.
+
+```toml
+[dashboard]
+mode = "hamnet"
+bind = "44.130.1.10"
+allowed_network = "44.128.0.0/10"
+port = 8080
+show_destination = false
+```
+
+Allow inbound TCP on the chosen port only from the intended HAMNET network.
+Visit `http://<bind-address>:8080/`. The server checks the direct TCP peer
+against `allowed_network`. It serves plain HTTP without authentication. Everyone
+admitted can read the dashboard and `/api/calls`. Avoid Internet exposure and
+unrestricted reverse proxies. Only enable `show_destination` if viewers may see
+the dialed extension. The dashboard omits SIP identities, partial numbers,
+forwarded keypad digits and audio.
+
+Each session appears once, including while dialing. The browser refreshes every
+three seconds. Elapsed time starts at arrival and talk time starts at outbound
+answer. History includes unanswered attempts, invalid numbers, timeouts and
+busy rejections. It keeps the most recent `history_limit` records (1–1000,
+default 200) in memory until the bridge stops. The average covers completed
+calls in that history before filters. All web assets are bundled locally.
+
 ## Deployment considerations
 
 Restrict inbound callers and outbound destinations using SIP provider, PBX and firewall policies. Keep WireProxy listeners on loopback. SIP and RTP use UDP; WireGuard protects the tunneled leg. The gateway supports IPv4, a single audio stream, separate RTP/RTCP ports and symmetric RTP. In a mixed audio/video SDP, the gateway keeps the supported audio stream and declines non-audio streams with port zero in both directions. ICE, SRTP and RTCP multiplexing are not supported for audio.
@@ -219,7 +248,7 @@ The HAMNET-HOIP Bridge and its Python package are developed and maintained by **
 | Callsign | CR7CKE |
 | DMR ID | `2680920` |
 | Personal HAMNET VoIP extension | `237370235232` | 
-| Personal HOIP extension | `400753` |
+| Personal HOIP extension | `400785` |
 
 For technical questions, feedback, interoperability testing or assistance with deploying an independent bridge, contact the maintainer via HOIP or open an issue in this repository.
 
