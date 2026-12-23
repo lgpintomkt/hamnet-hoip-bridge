@@ -3,7 +3,7 @@ import argparse
 import logging
 from logging.handlers import RotatingFileHandler
 import sys
-from .config import load_gateway, credentials
+from .config import load_gateway, load_dashboard, credentials
 
 
 def main(argv=None):
@@ -28,11 +28,16 @@ def main(argv=None):
             except ImportError:
                 print('PJSUA2 bindings are required for bridge mode.', file=sys.stderr)
                 return 1
+            from .dashboard import CallLog, serve_dashboard
+            dashboard = load_dashboard(args.config)
+            calls = CallLog(dashboard, cfg.max_sessions) if dashboard.mode != "off" else None
             host = f'{cfg.pbx_address}:{cfg.pbx_port}'
             hamnet = credentials('HAMNET', host)
             if hamnet.host not in (host, cfg.pbx_address if cfg.pbx_port == 5060 else host):
                 raise ValueError('HAMNET SIP host must match gateway PBX')
-            run_bridge(hamnet, credentials('HOIP'), cfg.sip_port, cfg.client_port, cfg.max_sessions)
+            hoip = credentials('HOIP')
+            with serve_dashboard(calls):
+                run_bridge(hamnet, hoip, cfg.sip_port, cfg.client_port, cfg.max_sessions, calls)
         return 0
     except KeyboardInterrupt:
         return 130
