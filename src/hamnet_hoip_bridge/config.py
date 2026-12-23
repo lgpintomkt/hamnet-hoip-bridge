@@ -74,3 +74,37 @@ def credentials(name, default_host=""):
     auth = os.getenv(prefix + "AUTH") or user
     password = os.getenv(prefix + "PASSWORD") or getpass(f"{name} SIP password: ")
     return SipCredentials(host, user, auth, password)
+
+
+@dataclass(frozen=True)
+class DashboardConfig:
+    mode: str = "off"
+    port: int = 8080
+    bind: str = "127.0.0.1"
+    allowed_network: str = "127.0.0.1/32"
+    history_limit: int = 200
+    show_destination: bool = False
+
+    def __post_init__(self):
+        if self.mode not in ("off", "private", "hamnet"):
+            raise ValueError("Invalid dashboard mode")
+        if type(self.port) is not int or not 1 <= self.port <= 65535:
+            raise ValueError("Invalid dashboard port")
+        if type(self.history_limit) is not int or not 1 <= self.history_limit <= 1000:
+            raise ValueError("Invalid dashboard history limit")
+        if type(self.show_destination) is not bool:
+            raise ValueError("Invalid destination visibility")
+        if self.mode == "hamnet":
+            address = IPv4Address(self.bind)
+            network = IPv4Network(self.allowed_network)
+            if (not isinstance(self.bind, str) or not isinstance(self.allowed_network, str)
+                    or address.is_loopback or address.is_unspecified or address.is_multicast
+                    or network.is_loopback or network.prefixlen == 0):
+                raise ValueError("Specify a HAMNET interface address and client network")
+        elif self.bind != "127.0.0.1" or self.allowed_network != "127.0.0.1/32":
+            raise ValueError("Only HAMNET mode accepts custom network settings")
+
+
+def load_dashboard(path):
+    with Path(path).open("rb") as file:
+        return DashboardConfig(**tomllib.load(file).get("dashboard", {}))

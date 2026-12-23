@@ -136,3 +136,37 @@ class DialingTests(unittest.TestCase):
         self.assertEqual(second.stage, 'talk')
         second.incoming.hangup.assert_not_called()
         second.outgoing.hangup.assert_not_called()
+
+    def test_dashboard_tracks_one_record_per_session(self):
+        from hamnet_hoip_bridge.config import DashboardConfig
+        from hamnet_hoip_bridge.dashboard import CallLog
+
+        calls = CallLog(DashboardConfig(mode="private", show_destination=True), 2)
+        module = self.bridge_module
+        manager = module.Bridge("h", "o", calls=calls)
+        manager.accounts["HOIP"] = object()
+        session = module.CallSession(manager, "HAMNET")
+        manager.sessions.append(session)
+        session.incoming = Mock(finished=False, player=None)
+        session.stage = "number"
+        for digit in "90002":
+            session.digit(digit)
+        self.assertEqual(calls.snapshot()["active"][0]["destination"], "")
+        session.digit("#")
+        module.pj.PJSIP_INV_STATE_CONFIRMED = 5
+        with patch.object(module, "Leg") as leg, patch.object(module, "options"):
+            outgoing = leg.return_value
+            outgoing.finished = False
+            outgoing.getInfo.return_value.state = 3
+            manager.tick()
+            row = calls.snapshot()["active"][0]
+            self.assertEqual((row["status"], row["destination"]), ("Calling", "90002"))
+            outgoing.getInfo.return_value.state = 5
+            manager.tick()
+            self.assertEqual(calls.snapshot()["active"][0]["status"], "Connected")
+            outgoing.finished = True
+            manager.tick()
+            session.incoming.finished = True
+            manager.tick()
+            self.assertEqual(calls.snapshot()["active"], [])
+            self.assertEqual([r["status"] for r in calls.snapshot()["history"]], ["Completed"])

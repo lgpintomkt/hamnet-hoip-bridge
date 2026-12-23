@@ -16,3 +16,6 @@ hamnet-hoip = "hamnet_hoip_bridge.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+hamnet_hoip_bridge = ["dashboard.html", "dashboard.js", "dashboard.css"]

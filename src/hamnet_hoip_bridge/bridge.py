@@ -93,6 +93,8 @@ class Leg(pj.Call):
         elif info.state == pj.PJSIP_INV_STATE_CONFIRMED:
             if self.session and self is self.session.incoming and self.session.stage == "answering":
                 self.session.stage = "number"
+                if self.session.calls:
+                    self.session.calls.update(self.session.call_number, "Dial tone")
                 self.session.deadline = time.monotonic() + 45
                 print(f"{utc()} {self.account_name}: call confirmed. Dial destination followed by #.")
             else:
@@ -158,6 +160,8 @@ class Account(pj.Account):
         print(f"{utc()} Incoming call on {self.name} ({len(b.sessions)} active sessions).")
         if not b.accepting or len(b.sessions) >= b.max_sessions:
             print(f"{utc()} Rejecting call: bridge busy (486).")
+            if b.calls and b.accepting:
+                b.calls.start(self.name, busy=True)
             b.rejected.append(call)
             try:
                 call.answer(options(486))
@@ -178,12 +182,16 @@ class Account(pj.Account):
             call.answer(options(200))
         except pj.Error as exc:
             print(f"{utc()} Failed to answer on {self.name}: PJSIP error {exc.status}.")
+            b.outcome = "Failed"
             b.stage = "end"
             return
 
 
 class CallSession:
     def __init__(self, bridge, source):
+        self.calls = bridge.calls
+        self.call_number = self.calls.start(source) if self.calls else None
+        self.outcome = None
         self.domains = bridge.domains
         self.accounts = bridge.accounts
         self.target = "HOIP" if source == "HAMNET" else "HAMNET"
@@ -198,6 +206,7 @@ class CallSession:
         if digit != "#":
             if not re.fullmatch(r"[0-9]", digit) or len(self.buffer) >= 32:
                 print(f"{utc()} {self.target}: invalid destination digit or length.")
+                self.outcome = "Invalid number"
                 self.stage = "end"
                 return
             self.buffer += digit
@@ -208,6 +217,7 @@ class CallSession:
             self.stage = "dial"
         else:
             print(f"{utc()} {self.target}: invalid destination length ({len(value)} digits).")
+            self.outcome = "Invalid number"
             self.stage = "end"
 
     def update_media(self):
@@ -224,6 +234,7 @@ class CallSession:
             a.startTransmit(b)
             b.startTransmit(a)
         except pj.Error:
+            self.outcome = "Failed"
             self.stage = "end"
             print("Failed to connect audio streams.")
 
@@ -240,11 +251,14 @@ class CallSession:
         if self.stage == "dial":
             print(f"{utc()} Dialing destination through {self.target}.")
             self.stage = "ringing"
+            if self.calls:
+                self.calls.update(self.call_number, "Calling", self.buffer)
             self.deadline = time.monotonic() + 60
             self.outgoing = Leg(self.accounts[self.target], session=self)
             try:
                 self.outgoing.makeCall(f"sip:{self.buffer}@{self.domains[self.target]}", options())
             except pj.Error:
+                self.outcome = "Failed"
                 self.stage = "end"
                 if not self.outgoing.isActive():
                     self.outgoing.finished = True
@@ -257,10 +271,16 @@ class CallSession:
             else:
                 if confirmed:
                     self.stage = "talk"
+                    if self.calls:
+                        self.calls.update(self.call_number, "Connected")
                     self.update_media()
-        if self.stage != "talk" and time.monotonic() >= self.deadline:
+        if self.stage not in ("talk", "end") and time.monotonic() >= self.deadline:
+            self.outcome = "Timed out"
             self.stage = "end"
         if self.stage == "end":
+            if self.call_number is not None:
+                self.calls.finish(self.call_number, self.outcome)
+                self.call_number = None
             for call in (self.incoming, self.outgoing):
                 if call and not call.finished:
                     if call.isActive():
@@ -280,7 +300,8 @@ class CallSession:
 
 
 class Bridge:
-    def __init__(self, domain, hoip_domain, max_sessions=2):
+    def __init__(self, domain, hoip_domain, max_sessions=2, calls=None):
+        self.calls = calls
         self.domains = {"HAMNET": domain, "HOIP": hoip_domain}
         self.accounts = {}
         self.sessions = []
@@ -294,6 +315,7 @@ class Bridge:
             try:
                 session.tick()
             except pj.Error:
+                session.outcome = "Failed"
                 session.stage = "end"
                 print(f"{utc()} SIP session error; ending affected session.")
             if session.stage == "idle":
@@ -329,10 +351,10 @@ def configure_routes(ep, hamnet, hoip, gateway_port, client_port):
     hamnet.mediaConfig.transportConfig.publicAddress = "127.0.0.1"
 
 
-def run_bridge(hamnet_credentials, hoip_credentials, gateway_port=15061, client_port=15062, max_sessions=2):
+def run_bridge(hamnet_credentials, hoip_credentials, gateway_port=15061, client_port=15062, max_sessions=2, calls=None):
     hamnet_settings = hamnet_credentials.as_tuple()
     hoip_settings = hoip_credentials.as_tuple()
-    b = Bridge(hamnet_settings[0], hoip_settings[0], max_sessions)
+    b = Bridge(hamnet_settings[0], hoip_settings[0], max_sessions, calls)
     prompt_dir = TemporaryDirectory()
     b.prompts = write_prompts(prompt_dir.name)
     ep = pj.Endpoint()
